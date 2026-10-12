@@ -78,6 +78,7 @@ jobs:
           tests/e2e/qris-checkout.spec.ts
           tests/e2e/ex02-mfa.spec.ts
           tests/e2e/ex02-profit-report.spec.ts
+          tests/e2e/ex02-ops-attention.spec.ts
           --project="Desktop Chromium"
 
       - name: Publish immutable candidate
