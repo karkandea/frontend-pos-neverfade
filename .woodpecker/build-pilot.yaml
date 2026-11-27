@@ -1,0 +1,11 @@
+# Isolated CI pilot; no deploy, no production secrets or host mounts.
+when:
+  - event: [push, manual]
+    branch: ci/woodpecker-build-pilot
+steps:
+  - name: build
+    image: node:22-bookworm-slim
+    commands:
+      - "npm ci --no-audit --no-fund"
+      - "npm run build"
+      - "test -s dist/index.html"
