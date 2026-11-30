@@ -1,4 +1,4 @@
-# Hosted Buildkite CI. Build/test only; never deploy from this pipeline.
+# Buildkite Hosted Agents pilot. Build/lint/Phase 3 browser regression only; no deployment.
 agents:
   queue: "linux-small"
 env:
