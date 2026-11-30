@@ -9,7 +9,15 @@ export type SaleQuoteLineInput = {
   priceLevelId?: string | null;
   quantity: number;
   note?: string | null;
+  priceAdjustment?: { unitPrice: number; reason: string; internalNote?: string } | null;
 };
+
+export type RetailPriceOverridePolicy = { enabled: boolean; allowedRoles: string[]; canOverride: boolean };
+
+export async function getRetailPriceOverridePolicy(): Promise<RetailPriceOverridePolicy> {
+  const response = await api.get<RetailPriceOverridePolicy>("/api/retail/price-override-policy");
+  return response.data;
+}
 
 export type CreateSaleQuoteRequest = {
   outletId: string;
@@ -29,7 +37,13 @@ export type SaleQuoteLine = {
   unit: string;
   priceLevelName: string;
   quantity: number;
+  baseUnitPrice: number;
+  referenceUnitPrice: number;
   unitPrice: number;
+  priceSource: string;
+  priceAdjustmentId: string | null;
+  priceAdjustmentReason: string | null;
+  priceAdjustmentInternalNote: string | null;
   subtotal: number;
   note: string;
 };

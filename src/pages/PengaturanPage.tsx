@@ -8,7 +8,11 @@ import AppShell from "../components/layout/AppShell";
 import OutletSettingsCard from "../components/settings/OutletSettingsCard";
 import WhatsAppSettingsCard from "../components/settings/WhatsAppSettingsCard";
 import MfaSettingsCard from "../components/settings/MfaSettingsCard";
+import { useAuthStore } from "../stores/auth";
+import { useTenantContextStore } from "../stores/tenantContext";
 import api from "../lib/api";
+
+type PriceOverridePolicy = { enabled: boolean; allowedRoles: string[]; canOverride: boolean };
 
 type Settings = {
   namaToko: string;
@@ -64,6 +68,11 @@ function getErrorMessage(error: unknown) {
 }
 
 export default function PengaturanPage() {
+  const userRole = useAuthStore((state) => state.user?.role ?? "");
+  const isOwner = userRole === "owner";
+  const hasMultiPricing = useTenantContextStore((state) => state.hasCapability("multi_pricing"));
+  const [priceOverridePolicy, setPriceOverridePolicy] = useState<PriceOverridePolicy | null>(null);
+  const [priceOverrideSaving, setPriceOverrideSaving] = useState(false);
   const [settings, setSettings] = useState<Settings>(emptySettings);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -72,6 +81,15 @@ export default function PengaturanPage() {
   useEffect(() => {
     void load();
   }, []);
+
+  useEffect(() => {
+    if (!hasMultiPricing) return;
+    let active = true;
+    void api.get<PriceOverridePolicy>("/api/retail/price-override-policy")
+      .then((response) => { if (active) setPriceOverridePolicy(response.data); })
+      .catch(() => { if (active) setPriceOverridePolicy(null); });
+    return () => { active = false; };
+  }, [hasMultiPricing]);
 
   async function load() {
     setLoading(true);
@@ -101,6 +119,23 @@ export default function PengaturanPage() {
           ? Number(target.value)
           : target.value,
     }));
+  }
+
+  async function savePriceOverridePolicy() {
+    if (!priceOverridePolicy || !isOwner) return;
+    setPriceOverrideSaving(true);
+    try {
+      const response = await api.put<PriceOverridePolicy>("/api/retail/price-override-policy", {
+        enabled: priceOverridePolicy.enabled,
+        allowedRoles: ["owner", ...(priceOverridePolicy.allowedRoles.includes("admin") ? ["admin"] : [])],
+      });
+      setPriceOverridePolicy(response.data);
+      window.alert("Hak perubahan harga berhasil diperbarui.");
+    } catch (error) {
+      window.alert(getErrorMessage(error));
+    } finally {
+      setPriceOverrideSaving(false);
+    }
   }
 
   async function save() {
@@ -286,6 +321,32 @@ export default function PengaturanPage() {
             <OutletSettingsCard />
             <WhatsAppSettingsCard />
             <MfaSettingsCard />
+
+            {hasMultiPricing && priceOverridePolicy ? (
+              <div className="card-panel">
+                <div className="card-header"><h3>Hak perubahan harga khusus</h3></div>
+                <div className="settings-form">
+                  <p>Harga khusus mengubah harga satuan pada satu baris keranjang. Setiap perubahan wajib memiliki alasan dan tersimpan di audit transaksi.</p>
+                  <label className="settings-tax-toggle">
+                    <input type="checkbox" checked={priceOverridePolicy.enabled} disabled={!isOwner || priceOverrideSaving}
+                      onChange={(event) => setPriceOverridePolicy((current) => current ? { ...current, enabled: event.target.checked } : current)} />
+                    Aktifkan fitur harga khusus
+                  </label>
+                  <label className="settings-tax-toggle">
+                    <input type="checkbox" checked={priceOverridePolicy.allowedRoles.includes("admin")} disabled={!isOwner || !priceOverridePolicy.enabled || priceOverrideSaving}
+                      onChange={(event) => setPriceOverridePolicy((current) => current ? {
+                        ...current, allowedRoles: event.target.checked ? [...new Set([...current.allowedRoles, "owner", "admin"])] : current.allowedRoles.filter((role) => role !== "admin"),
+                      } : current)} />
+                    Izinkan Admin melakukan override harga
+                  </label>
+                  <small>Owner selalu memiliki akses. Kasir tidak pernah mendapat izin override. Perubahan harga hanya berlaku untuk pembayaran tunai.</small>
+                  {isOwner ? <button type="button" className="btn-secondary" disabled={priceOverrideSaving}
+                    onClick={() => void savePriceOverridePolicy()}>
+                    {priceOverrideSaving ? "Menyimpan..." : "Simpan hak akses harga"}
+                  </button> : <small>Hanya owner yang dapat mengubah delegasi ini.</small>}
+                </div>
+              </div>
+            ) : null}
 
             <div className="card-panel">
               <div className="card-header">

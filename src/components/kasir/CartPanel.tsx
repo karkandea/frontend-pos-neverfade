@@ -9,6 +9,8 @@ type CartItem = {
   variantLabel?: string;
   manualPriceLevelId?: string | null;
   priceLevelName?: string;
+  referenceUnitPrice?: number;
+  priceOverride?: { unitPrice: number; reason: string; internalNote?: string } | null;
   priceOptions?: { id: string; name: string; unitPrice: number; minQuantity: number; allowBelowMinimum: boolean }[];
   hargaJual: number;
   qty: number;
@@ -25,6 +27,7 @@ type Customer = {
 type Props = {
   submitting: boolean;
   locked?: boolean;
+  priceOverrideEnabled?: boolean;
 
   items: CartItem[];
   customers: Customer[];
@@ -55,6 +58,7 @@ type Props = {
   onIncrease: (id: string) => void;
   onDecrease: (id: string) => void;
   onPriceLevelChange: (id: string, priceLevelId: string) => void;
+  onPriceOverrideChange: (lineKey: string, override: { unitPrice: number; reason: string; internalNote?: string } | null) => void;
   onNoteChange: (id: string, note: string) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
@@ -71,6 +75,7 @@ const rupiah = (value: number) =>
 export default function CartPanel({
   submitting,
   locked = false,
+  priceOverrideEnabled = false,
   items,
   customers,
 
@@ -98,19 +103,24 @@ export default function CartPanel({
   onIncrease,
   onDecrease,
   onPriceLevelChange,
+  onPriceOverrideChange,
   onNoteChange,
   onRemove,
   onClear,
   onCheckout,
 }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openPriceOverrides, setOpenPriceOverrides] = useState<Record<string, boolean>>({});
   const dialogRef = useRef<HTMLDivElement>(null);
   const unitCount = items.reduce(
     (sum, item) => sum + item.qty,
     0
   );
+  const invalidPriceOverride = items.some((item) => item.priceOverride &&
+    (!Number.isFinite(item.priceOverride.unitPrice) || item.priceOverride.unitPrice <= 0 || !item.priceOverride.reason.trim()));
   const checkoutDisabled =
     items.length === 0 ||
+    invalidPriceOverride ||
     submitting ||
     !totalsValid ||
     (paymentMethod === "tunai" && paid < total);
@@ -281,6 +291,50 @@ export default function CartPanel({
                             </option>
                           ))}
                         </select>
+                      ) : null}
+
+                      {priceOverrideEnabled ? (
+                        <div className="cart-price-override">
+                          <button type="button" className="cart-price-override-toggle" disabled={locked}
+                            aria-expanded={openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)}
+                            onClick={() => setOpenPriceOverrides((current) => ({
+                              ...current, [item.lineKey]: !(current[item.lineKey] ?? Boolean(item.priceOverride)),
+                            }))}>{item.priceOverride ? "Edit harga khusus" : "Ubah harga"}</button>
+                          {(openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)) ? (
+                            <div className="cart-price-override-fields">
+                              <small>Harga normal: {rupiah(item.referenceUnitPrice ?? item.hargaJual)}</small>
+                              <label>Harga khusus / unit
+                                <input type="number" min="0.01" step="1" inputMode="decimal"
+                                  value={item.priceOverride?.unitPrice ?? ""} disabled={locked}
+                                  onChange={(event) => onPriceOverrideChange(item.lineKey, {
+                                    unitPrice: Number(event.target.value) || 0,
+                                    reason: item.priceOverride?.reason ?? "",
+                                    internalNote: item.priceOverride?.internalNote ?? "",
+                                  })} placeholder="Harga final" />
+                              </label>
+                              <label>Alasan perubahan (wajib)
+                                <input type="text" maxLength={200} value={item.priceOverride?.reason ?? ""} disabled={locked}
+                                  onChange={(event) => onPriceOverrideChange(item.lineKey, {
+                                    unitPrice: item.priceOverride?.unitPrice ?? 0,
+                                    reason: event.target.value,
+                                    internalNote: item.priceOverride?.internalNote ?? "",
+                                  })} placeholder="Contoh: promo khusus" />
+                              </label>
+                              <label>Catatan internal (opsional)
+                                <input type="text" maxLength={500} value={item.priceOverride?.internalNote ?? ""} disabled={locked}
+                                  onChange={(event) => onPriceOverrideChange(item.lineKey, {
+                                    unitPrice: item.priceOverride?.unitPrice ?? 0,
+                                    reason: item.priceOverride?.reason ?? "",
+                                    internalNote: event.target.value,
+                                  })} placeholder="Keterangan tambahan" />
+                              </label>
+                              {item.priceOverride ? <button type="button" className="cart-price-override-reset" disabled={locked}
+                                onClick={() => { onPriceOverrideChange(item.lineKey, null); setOpenPriceOverrides((current) => ({ ...current, [item.lineKey]: false })); }}>
+                                Hapus harga khusus
+                              </button> : null}
+                            </div>
+                          ) : null}
+                        </div>
                       ) : null}
 
                       <label className="cart-item-note-label">

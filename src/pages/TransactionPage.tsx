@@ -10,7 +10,7 @@ import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { useAuthStore } from "../stores/auth";
 import { abandonPreparedCashSale, commitCashSale, createSaleQuote, findCommittedCashSale,
-  getCurrentPreparedCashSale, prepareCashSale, type PreparedCashSale } from "../lib/saleQuote";
+  getCurrentPreparedCashSale, getRetailPriceOverridePolicy, prepareCashSale, type PreparedCashSale } from "../lib/saleQuote";
 import { clearConfirmedCashSale, isDefiniteCashRejection, readPendingCashSale,
   savePendingCashSale, type PendingCashSale } from "../lib/pendingCashSale";
 import { flattenRetailCatalog, getRetailPriceOptions, resolveProductRetailPrice } from "../lib/retailPricing";
@@ -44,6 +44,8 @@ type Customer = {
   nama: string;
 };
 
+type PriceOverrideDraft = { unitPrice: number; reason: string; internalNote?: string };
+
 type CartItem = {
   lineKey: string;
   id: string;
@@ -53,6 +55,8 @@ type CartItem = {
   priceLevelId?: string | null;
   manualPriceLevelId?: string | null;
   priceLevelName?: string;
+  referenceUnitPrice?: number;
+  priceOverride?: PriceOverrideDraft | null;
   priceOptions?: { id: string; name: string; unitPrice: number; minQuantity: number; allowBelowMinimum: boolean }[];
   nama: string;
   hargaJual: number;
@@ -231,6 +235,7 @@ function restoreServerCashAttempt(server: PreparedCashSale, tenantId: string,
 
 export default function TransactionPage() {
   const userId = useAuthStore((state) => state.user?.id ?? "");
+  const userRole = useAuthStore((state) => state.user?.role ?? "");
   const tenantId = useTenantContextStore((state) => state.context?.tenantId ?? "");
   const businessType = useTenantContextStore((state) => state.context?.businessType);
   const s2RetailCashEnabled = S2_CASH_CHECKOUT_ENABLED &&
@@ -243,6 +248,17 @@ export default function TransactionPage() {
       state.hasCapability("product_variants") &&
       state.hasCapability("multi_pricing")
   );
+  useEffect(() => {
+    let active = true;
+    if (!hasAdvancedRetail || (userRole !== "owner" && userRole !== "admin")) {
+      setCanOverridePrice(false);
+      return () => { active = false; };
+    }
+    void getRetailPriceOverridePolicy()
+      .then((policy) => { if (active) setCanOverridePrice(policy.enabled && policy.canOverride); })
+      .catch(() => { if (active) setCanOverridePrice(false); });
+    return () => { active = false; };
+  }, [hasAdvancedRetail, userRole]);
   useEffect(() => {
     const onOutletChange = () => setCashOutletRevision((value) => value + 1);
     window.addEventListener(OUTLET_CHANGED_EVENT, onOutletChange);
@@ -282,6 +298,7 @@ export default function TransactionPage() {
   const [kategori, setKategori] = useState("");
 
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [canOverridePrice, setCanOverridePrice] = useState(false);
   const [customerId, setCustomerId] = useState("");
 
   const [discount, setDiscount] = useState(0);
@@ -936,12 +953,21 @@ export default function TransactionPage() {
     const pricing = resolveProductRetailPrice(product, qty, manualPriceLevelId);
     return {
       hargaJual: pricing.unitPrice,
+      referenceUnitPrice: pricing.unitPrice,
+      priceOverride: null,
       priceLevelId: pricing.priceLevelId,
       priceLevelName: pricing.priceLevelName,
       manualPriceLevelId: manualPriceLevelId ?? null,
       priceOptions: getRetailPriceOptions(product, qty),
       subtotal: qty * pricing.unitPrice,
     };
+  }
+
+  function pricedLineWithOverride(product: Product, qty: number, manualPriceLevelId: string | null | undefined, override?: PriceOverrideDraft | null) {
+    const base = pricedLine(product, qty, manualPriceLevelId);
+    if (!override) return base;
+    const unitPrice = override.unitPrice > 0 ? override.unitPrice : base.referenceUnitPrice;
+    return { ...base, hargaJual: unitPrice, subtotal: qty * unitPrice, priceOverride: override };
   }
 
   function addToCart(product: Product) {
@@ -958,7 +984,7 @@ export default function TransactionPage() {
         window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return current;
       }
       // Scan merges only into the automatic-price line; manually selected tiers stay separate.
-      const existing = current.find((item) => item.id === product.id && !item.manualPriceLevelId);
+      const existing = current.find((item) => item.id === product.id && !item.manualPriceLevelId && !item.priceOverride);
       if (existing) {
         const qty = existing.qty + 1;
         const price = pricedLine(product, qty, existing.manualPriceLevelId);
@@ -1001,7 +1027,7 @@ export default function TransactionPage() {
     }
     const qty = line.qty + 1;
     setCart((current) => current.map((item) => item.lineKey === lineKey
-      ? { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty }
+      ? { ...item, ...pricedLineWithOverride(product, qty, item.manualPriceLevelId, item.priceOverride), qty, quantity: qty }
       : item));
   }
 
@@ -1020,7 +1046,7 @@ export default function TransactionPage() {
       window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return;
     }
     setCart((current) => current.map((item) => item.lineKey === lineKey
-      ? { ...item, ...pricedLine(product, normalized, item.manualPriceLevelId), qty: normalized, quantity: normalized }
+      ? { ...item, ...pricedLineWithOverride(product, normalized, item.manualPriceLevelId, item.priceOverride), qty: normalized, quantity: normalized }
       : item));
   }
 
@@ -1035,7 +1061,7 @@ export default function TransactionPage() {
       return;
     }
     setCart((current) => current.map((item) => item.lineKey === lineKey
-      ? { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty }
+      ? { ...item, ...pricedLineWithOverride(product, qty, item.manualPriceLevelId, item.priceOverride), qty, quantity: qty }
       : item));
   }
 
@@ -1044,8 +1070,17 @@ export default function TransactionPage() {
     const product = line ? getProduct(line.id) : undefined;
     if (!line || !product) return;
     setCart((current) => current.map((item) => item.lineKey === lineKey
-      ? { ...item, ...pricedLine(product, item.qty, manualPriceLevelId || null) }
+      ? { ...item, ...pricedLineWithOverride(product, item.qty, manualPriceLevelId || null, item.priceOverride) }
       : item));
+  }
+
+  function changePriceOverride(lineKey: string, override: PriceOverrideDraft | null) {
+    setCart((current) => current.map((item) => {
+      if (item.lineKey !== lineKey) return item;
+      const reference = item.referenceUnitPrice ?? item.hargaJual;
+      const unitPrice = override && override.unitPrice > 0 ? override.unitPrice : reference;
+      return { ...item, priceOverride: override, hargaJual: unitPrice, subtotal: unitPrice * item.qty };
+    }));
   }
 
   function remove(lineKey: string) {
@@ -1444,6 +1479,11 @@ export default function TransactionPage() {
             priceLevelId: item.manualPriceLevelId ?? null,
             lineKey: item.lineKey,
             quantity: item.qty, note: item.note?.trim() ?? "",
+            priceAdjustment: item.priceOverride ? {
+              unitPrice: item.priceOverride.unitPrice,
+              reason: item.priceOverride.reason,
+              internalNote: item.priceOverride.internalNote ?? "",
+            } : null,
           })),
         });
         let attempt = readPendingCashSale(tenantId, userId);
@@ -1459,6 +1499,11 @@ export default function TransactionPage() {
               priceLevelId: item.manualPriceLevelId ?? null,
               lineKey: item.lineKey,
               quantity: item.qty, note: item.note?.trim() ?? "",
+              priceAdjustment: item.priceOverride ? {
+                unitPrice: item.priceOverride.unitPrice,
+                reason: item.priceOverride.reason,
+                internalNote: item.priceOverride.internalNote ?? "",
+              } : null,
             })),
           });
           // No payment is attempted when the server disagrees with the shown
@@ -1734,6 +1779,7 @@ export default function TransactionPage() {
                 submitting || qrisStatus === "pending"
               }
               locked={Boolean(laundryCheckout || pendingCash)}
+              priceOverrideEnabled={canOverridePrice && s2RetailCashEnabled && !restaurantCheckout && !laundryCheckout}
               items={cart}
               customers={customers}
               customerId={customerId}
@@ -1751,13 +1797,18 @@ export default function TransactionPage() {
               onCustomerChange={setCustomerId}
               onDiscountChange={(value) => setDiscount(clampPercent(value))}
               onTaxChange={(value) => setTax(clampPercent(value))}
-              onPaymentMethodChange={
-                setPaymentMethod
-              }
+              onPaymentMethodChange={(value) => {
+                if (value === "qris" && cart.some((item) => item.priceOverride)) {
+                  window.alert("Harga khusus saat ini hanya tersedia untuk pembayaran tunai. Hapus harga khusus sebelum memilih QRIS.");
+                  return;
+                }
+                setPaymentMethod(value);
+              }}
               onPaidChange={setPaid}
               onIncrease={increase}
               onDecrease={decrease}
               onPriceLevelChange={changePriceLevel}
+              onPriceOverrideChange={changePriceOverride}
               onNoteChange={changeNote}
               onRemove={remove}
               onClear={requestClearCart}
