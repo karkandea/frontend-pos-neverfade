@@ -5,11 +5,11 @@ export type ProductVariant = {
   stok:number; active:boolean;
 };
 
-export type PriceLevel = { id:string; code:string; name:string; sortOrder:number; active:boolean };
+export type PriceLevel = { id:string; code:string; name:string; sortOrder:number; active:boolean; allowBelowMinimum:boolean };
 
 export type ProductPrice = {
   id:string; productId:string; productVariantId:string|null; priceLevelId:string;
-  priceLevelCode:string; priceLevelName:string; priceLevelSortOrder:number;
+  priceLevelCode:string; priceLevelName:string; priceLevelSortOrder:number; priceLevelAllowBelowMinimum:boolean;
   minQuantity:number; unitPrice:number;
 };
 

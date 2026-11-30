@@ -52,7 +52,7 @@ type CartItem = {
   priceLevelId?: string | null;
   manualPriceLevelId?: string | null;
   priceLevelName?: string;
-  priceOptions?: { id: string; name: string; unitPrice: number }[];
+  priceOptions?: { id: string; name: string; unitPrice: number; minQuantity: number; allowBelowMinimum: boolean }[];
   nama: string;
   hargaJual: number;
   qty: number;
@@ -935,7 +935,7 @@ export default function TransactionPage() {
       priceLevelId: pricing.priceLevelId,
       priceLevelName: pricing.priceLevelName,
       manualPriceLevelId: manualPriceLevelId ?? null,
-      priceOptions: getRetailPriceOptions(product),
+      priceOptions: getRetailPriceOptions(product, qty),
       subtotal: qty * pricing.unitPrice,
     };
   }

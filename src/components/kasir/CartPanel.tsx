@@ -8,7 +8,7 @@ type CartItem = {
   variantLabel?: string;
   manualPriceLevelId?: string | null;
   priceLevelName?: string;
-  priceOptions?: { id: string; name: string; unitPrice: number }[];
+  priceOptions?: { id: string; name: string; unitPrice: number; minQuantity: number; allowBelowMinimum: boolean }[];
   hargaJual: number;
   qty: number;
   subtotal: number;
@@ -276,7 +276,7 @@ export default function CartPanel({
                           <option value="">Otomatis</option>
                           {item.priceOptions.map((option) => (
                             <option key={option.id} value={option.id}>
-                              {option.name} · {rupiah(option.unitPrice)}
+                              {option.name} · {rupiah(option.unitPrice)} · {option.allowBelowMinimum ? "manual" : "min " + option.minQuantity}
                             </option>
                           ))}
                         </select>

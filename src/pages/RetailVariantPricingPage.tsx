@@ -15,6 +15,7 @@ export default function RetailVariantPricingPage(){
   const [variant,setVariant]=useState<VariantForm>(emptyVariant);
   const [levelName,setLevelName]=useState("");
   const [levelCode,setLevelCode]=useState("");
+  const [levelAllowBelowMinimum,setLevelAllowBelowMinimum]=useState(false);
   const [priceLevelId,setPriceLevelId]=useState("");
   const [priceVariantId,setPriceVariantId]=useState("");
   const [minQty,setMinQty]=useState(1);
@@ -58,8 +59,8 @@ export default function RetailVariantPricingPage(){
     await reload();
   }
   async function createLevel(){
-    await api.post("/api/retail/price-levels",{code:levelCode,name:levelName,sortOrder:catalog.priceLevels.length+1});
-    setLevelName(""); setLevelCode(""); await reload();
+    await api.post("/api/retail/price-levels",{code:levelCode,name:levelName,sortOrder:catalog.priceLevels.length+1,allowBelowMinimum:levelAllowBelowMinimum});
+    setLevelName(""); setLevelCode(""); setLevelAllowBelowMinimum(false); await reload();
   }
   async function createPrice(){
     if(!product||!priceLevelId) return;
@@ -86,7 +87,7 @@ export default function RetailVariantPricingPage(){
           <div className="form-group"><label>Harga variant (opsional)</label><input type="number" value={variant.hargaJual} onChange={e=>setVariant({...variant,hargaJual:e.target.value})}/></div>
         </div><button className="btn-primary" onClick={()=>void createVariant()}>Tambah Varian</button></div>
         <div className="table-card" style={{marginBottom:16}}><table className="data-table"><thead><tr><th>Varian</th><th>SKU</th><th>Barcode</th><th>Harga</th><th>Stok</th><th>Aksi</th></tr></thead><tbody>{product.variants.map(v=><tr key={v.id}><td>{v.label}</td><td>{v.sku}</td><td>{v.barcode||"-"}</td><td>{rupiah(v.hargaJual??product.hargaJual)}</td><td>{v.stok}</td><td style={{display:"flex",gap:6}}><button className="btn-secondary" onClick={()=>void adjustStock(v,1)}>+ Stok</button><button className="btn-secondary" disabled={v.stok<=0} onClick={()=>void adjustStock(v,-1)}>- Stok</button><button className="btn-secondary" onClick={()=>void removeVariant(v)}>Hapus</button></td></tr>)}</tbody></table></div>
-        <div className="table-card" style={{padding:16,marginBottom:16}}><h3>Level Harga</h3><div className="form-grid-2"><div className="form-group"><label>Nama</label><input placeholder="Grosir" value={levelName} onChange={e=>setLevelName(e.target.value)}/></div><div className="form-group"><label>Kode</label><input placeholder="grosir" value={levelCode} onChange={e=>setLevelCode(e.target.value)}/></div></div><button className="btn-primary" onClick={()=>void createLevel()}>Tambah Level</button><div style={{marginTop:12,display:"flex",gap:8,flexWrap:"wrap"}}>{catalog.priceLevels.map(l=><button key={l.id} className="btn-secondary" onClick={()=>void removeLevel(l)}>{l.name} ×</button>)}</div></div>
+        <div className="table-card" style={{padding:16,marginBottom:16}}><h3>Level Harga</h3><div className="form-grid-2"><div className="form-group"><label>Nama</label><input placeholder="Grosir" value={levelName} onChange={e=>setLevelName(e.target.value)}/></div><div className="form-group"><label>Kode</label><input placeholder="grosir" value={levelCode} onChange={e=>setLevelCode(e.target.value)}/></div></div><label className="form-checkbox"><input type="checkbox" checked={levelAllowBelowMinimum} onChange={e=>setLevelAllowBelowMinimum(e.target.checked)}/> Boleh dipilih manual di bawah minimum qty</label><button className="btn-primary" onClick={()=>void createLevel()}>Tambah Level</button><div style={{marginTop:12,display:"flex",gap:8,flexWrap:"wrap"}}>{catalog.priceLevels.map(l=><button key={l.id} className="btn-secondary" onClick={()=>void removeLevel(l)}>{l.name}{l.allowBelowMinimum?" · manual":" · min qty"} ×</button>)}</div></div>
         <div className="table-card" style={{padding:16}}><h3>Aturan Harga</h3><div className="form-grid-2"><div className="form-group"><label>Level</label><select value={priceLevelId} onChange={e=>setPriceLevelId(e.target.value)}><option value="">Pilih level</option>{catalog.priceLevels.filter(l=>l.active).map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></div><div className="form-group"><label>Varian (opsional)</label><select value={priceVariantId} onChange={e=>setPriceVariantId(e.target.value)}><option value="">Semua varian / produk</option>{product.variants.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select></div><div className="form-group"><label>Minimum qty</label><input type="number" min="1" value={minQty} onChange={e=>setMinQty(Number(e.target.value))}/></div><div className="form-group"><label>Harga/unit</label><input type="number" min="0" value={unitPrice} onChange={e=>setUnitPrice(Number(e.target.value))}/></div></div><button className="btn-primary" onClick={()=>void createPrice()}>Simpan Aturan</button><table className="data-table" style={{marginTop:12}}><thead><tr><th>Level</th><th>Varian</th><th>Min Qty</th><th>Harga</th><th></th></tr></thead><tbody>{product.prices.map(p=><tr key={p.id}><td>{p.priceLevelName}</td><td>{product.variants.find(v=>v.id===p.productVariantId)?.label??"Semua"}</td><td>{p.minQuantity}</td><td>{rupiah(p.unitPrice)}</td><td><button className="btn-secondary" onClick={()=>void removePrice(p)}>Hapus</button></td></tr>)}</tbody></table></div>
       </>}
     </>}

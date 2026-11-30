@@ -5,6 +5,8 @@ export type CartPriceOption = {
   id: string;
   name: string;
   unitPrice: number;
+  minQuantity: number;
+  allowBelowMinimum: boolean;
 };
 
 function effectivePrices(product: Product) {
@@ -25,7 +27,9 @@ export function resolveProductRetailPrice(product: Product, quantity: number, re
   const prices = effectivePrices(product);
   if (requestedPriceLevelId) {
     const selected = prices.find((price) => price.priceLevelId === requestedPriceLevelId);
-    if (selected) return { unitPrice: selected.unitPrice, priceLevelId: selected.priceLevelId, priceLevelName: selected.priceLevelName };
+    if (selected && (quantity >= selected.minQuantity || selected.priceLevelAllowBelowMinimum)) {
+      return { unitPrice: selected.unitPrice, priceLevelId: selected.priceLevelId, priceLevelName: selected.priceLevelName };
+    }
   }
   const automatic = prices
     .filter((price) => price.minQuantity <= quantity)
@@ -35,11 +39,13 @@ export function resolveProductRetailPrice(product: Product, quantity: number, re
     : { unitPrice: basePrice, priceLevelId: null, priceLevelName: "" };
 }
 
-export function getRetailPriceOptions(product: Product): CartPriceOption[] {
-  return effectivePrices(product).sort((a, b) => a.priceLevelSortOrder - b.priceLevelSortOrder).map((price) => ({
+export function getRetailPriceOptions(product: Product, quantity = 1): CartPriceOption[] {
+  return effectivePrices(product).filter(price => quantity >= price.minQuantity || price.priceLevelAllowBelowMinimum).sort((a, b) => a.priceLevelSortOrder - b.priceLevelSortOrder).map((price) => ({
     id: price.priceLevelId,
     name: price.priceLevelName,
     unitPrice: price.unitPrice,
+    minQuantity: price.minQuantity,
+    allowBelowMinimum: price.priceLevelAllowBelowMinimum,
   }));
 }
 
