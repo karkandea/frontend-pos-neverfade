@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDialogFocus } from "./useDialogFocus";
 
 type CartItem = {
+  lineKey: string;
   id: string;
   nama: string;
   variantLabel?: string;
@@ -133,19 +134,19 @@ export default function CartPanel({
     };
   }, [mobileOpen]);
 
-  function decreaseItem(id: string) {
-    const item = items.find((entry) => entry.id === id);
+  function decreaseItem(lineKey: string) {
+    const item = items.find((entry) => entry.lineKey === lineKey);
     if (items.length === 1 && item?.qty === 1) {
       setMobileOpen(false);
     }
-    onDecrease(id);
+    onDecrease(lineKey);
   }
 
-  function removeItem(id: string) {
+  function removeItem(lineKey: string) {
     if (items.length === 1) {
       setMobileOpen(false);
     }
-    onRemove(id);
+    onRemove(lineKey);
   }
 
   function clearItems() {
@@ -253,7 +254,7 @@ export default function CartPanel({
               ) : (
                 items.map((item) => (
                   <div
-                    key={item.id}
+                    key={item.lineKey}
                     className="cart-item"
                   >
                     <div className="cart-item-info">
@@ -270,7 +271,7 @@ export default function CartPanel({
                           value={item.manualPriceLevelId ?? ""}
                           disabled={locked}
                           onChange={(event) =>
-                            onPriceLevelChange(item.id, event.target.value)
+                            onPriceLevelChange(item.lineKey, event.target.value)
                           }
                         >
                           <option value="">Otomatis</option>
@@ -291,7 +292,7 @@ export default function CartPanel({
                           maxLength={500}
                           value={item.note ?? ""}
                           disabled={locked}
-                          onChange={(event) => onNoteChange(item.id, event.target.value)}
+                          onChange={(event) => onNoteChange(item.lineKey, event.target.value)}
                         />
                       </label>
 
@@ -301,7 +302,7 @@ export default function CartPanel({
                           className="qty-btn"
                           aria-label={`Kurangi ${item.nama}`}
                           disabled={locked}
-                          onClick={() => decreaseItem(item.id)}
+                          onClick={() => decreaseItem(item.lineKey)}
                         >
                           −
                         </button>
@@ -316,7 +317,7 @@ export default function CartPanel({
                           className="qty-btn"
                           aria-label={`Tambah ${item.nama}`}
                           disabled={locked}
-                          onClick={() => onIncrease(item.id)}
+                          onClick={() => onIncrease(item.lineKey)}
                         >
                           +
                         </button>
@@ -332,7 +333,7 @@ export default function CartPanel({
                         className="btn-remove-item"
                         aria-label={`Hapus ${item.nama} dari keranjang`}
                         disabled={locked}
-                        onClick={() => removeItem(item.id)}
+                        onClick={() => removeItem(item.lineKey)}
                       >
                         ×
                       </button>

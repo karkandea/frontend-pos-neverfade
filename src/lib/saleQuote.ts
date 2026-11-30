@@ -3,6 +3,7 @@ import api from "./api";
 // Sprint 2 transport contract. Quote preview is NOT a sale, stock hold or payment attempt.
 // Keep checkout on the existing flow until the idempotent v2 sale/tender workflow passes QA.
 export type SaleQuoteLineInput = {
+  lineKey: string;
   productId: string;
   variantId?: string | null;
   priceLevelId?: string | null;
@@ -19,6 +20,7 @@ export type CreateSaleQuoteRequest = {
 };
 
 export type SaleQuoteLine = {
+  lineKey: string;
   productId: string;
   variantId: string | null;
   priceLevelId: string | null;

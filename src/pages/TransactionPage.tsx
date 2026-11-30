@@ -45,6 +45,7 @@ type Customer = {
 };
 
 type CartItem = {
+  lineKey: string;
   id: string;
   parentProductId?: string;
   productVariantId?: string;
@@ -212,6 +213,7 @@ function normalizeTransactionItems(
 
     return {
       ...item,
+      lineKey: item.lineKey || crypto.randomUUID(),
       qty: quantity,
       quantity,
     };
@@ -500,6 +502,7 @@ export default function TransactionPage() {
         }
 
         return {
+          lineKey: crypto.randomUUID(),
           id: product.id,
           nama: product.nama,
           hargaJual: product.hargaJual,
@@ -623,6 +626,7 @@ export default function TransactionPage() {
         }
 
         return {
+          lineKey: crypto.randomUUID(),
           id: product.id,
           nama: product.nama,
           hargaJual: product.hargaJual,
@@ -948,18 +952,25 @@ export default function TransactionPage() {
       return;
     }
     setCart((current) => {
-      const existing = current.find((item) => item.id === product.id);
-      if (existing && product.tracksStock && existing.qty >= product.stok) {
+      const totalQty = current.filter((item) => item.id === product.id)
+        .reduce((sum, item) => sum + item.qty, 0);
+      if (product.tracksStock && totalQty >= product.stok) {
         window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return current;
       }
+      // Scan merges only into the automatic-price line; manually selected tiers stay separate.
+      const existing = current.find((item) => item.id === product.id && !item.manualPriceLevelId);
       if (existing) {
         const qty = existing.qty + 1;
         const price = pricedLine(product, qty, existing.manualPriceLevelId);
-        return current.map((item) => item.id === product.id ? { ...item, ...price, qty, quantity: qty } : item);
+        return current.map((item) => item.lineKey === existing.lineKey
+          ? { ...item, ...price, qty, quantity: qty } : item);
       }
-      if (product.tracksStock && product.stok <= 0) { window.alert(`Stok ${product.nama} habis.`); return current; }
+      if (product.tracksStock && product.stok <= 0) {
+        window.alert(`Stok ${product.nama} habis.`); return current;
+      }
       const price = pricedLine(product, 1);
       return [...current, {
+        lineKey: crypto.randomUUID(),
         id: product.id,
         parentProductId: product.parentProductId,
         productVariantId: product.productVariantId,
@@ -973,72 +984,99 @@ export default function TransactionPage() {
     });
   }
 
-  function changeNote(productId: string, note: string) {
+  function changeNote(lineKey: string, note: string) {
     if (restaurantCheckout || laundryCheckout) return;
     setCart((current) => current.map((item) =>
-      item.id === productId ? { ...item, note: note.slice(0, 500) } : item));
+      item.lineKey === lineKey ? { ...item, note: note.slice(0, 500) } : item));
   }
 
-  function increase(productId: string) {
+  function increase(lineKey: string) {
     if (restaurantCheckout || laundryCheckout) return;
-    const product = getProduct(productId);
-    if (!product) return;
-    setCart((current) => current.map((item) => {
-      if (item.id !== productId) return item;
-      if (product.tracksStock && item.qty >= product.stok) { window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return item; }
-      const qty = item.qty + 1;
-      return { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty };
-    }));
+    const line = cart.find((item) => item.lineKey === lineKey);
+    const product = line ? getProduct(line.id) : undefined;
+    if (!line || !product) return;
+    const totalQty = cart.filter((item) => item.id === product.id).reduce((sum, item) => sum + item.qty, 0);
+    if (product.tracksStock && totalQty >= product.stok) {
+      window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return;
+    }
+    const qty = line.qty + 1;
+    setCart((current) => current.map((item) => item.lineKey === lineKey
+      ? { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty }
+      : item));
   }
 
-  function setQuantity(productId: string, requested: number) {
+  function setQuantity(lineKey: string, requested: number) {
     if (restaurantCheckout || laundryCheckout) return;
-    const product = getProduct(productId);
-    if (!product || !Number.isFinite(requested)) return;
-    const precision = product.quantityPrecision ?? 0;
-    const normalized = Number(requested.toFixed(precision));
-    if (normalized <= 0) { remove(productId); return; }
-    if (product.type === "goods" && !Number.isInteger(normalized)) { window.alert("Jumlah barang harus bilangan bulat."); return; }
-    if (product.tracksStock && normalized > product.stok) { window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return; }
-    setCart((current) => current.map((item) => item.id === productId
+    const line = cart.find((item) => item.lineKey === lineKey);
+    const product = line ? getProduct(line.id) : undefined;
+    if (!line || !product || !Number.isFinite(requested)) return;
+    const normalized = Number(requested.toFixed(product.quantityPrecision ?? 0));
+    if (normalized <= 0) { remove(lineKey); return; }
+    if (product.type === "goods" && !Number.isInteger(normalized)) {
+      window.alert("Jumlah barang harus bilangan bulat."); return;
+    }
+    const totalQty = cart.filter((item) => item.id === product.id).reduce((sum, item) => sum + item.qty, 0);
+    if (product.tracksStock && totalQty - line.qty + normalized > product.stok) {
+      window.alert(`Stok ${product.nama} hanya ${product.stok}.`); return;
+    }
+    setCart((current) => current.map((item) => item.lineKey === lineKey
       ? { ...item, ...pricedLine(product, normalized, item.manualPriceLevelId), qty: normalized, quantity: normalized }
       : item));
   }
 
-  function decrease(productId: string) {
+  function decrease(lineKey: string) {
     if (restaurantCheckout || laundryCheckout) return;
-    const product = getProduct(productId);
-    setCart((current) => current.map((item) => {
-      if (item.id !== productId) return item;
-      const qty = item.qty - 1;
-      if (!product || qty <= 0) return { ...item, qty: 0 };
-      return { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty };
-    }).filter((item) => item.qty > 0));
+    const line = cart.find((item) => item.lineKey === lineKey);
+    const product = line ? getProduct(line.id) : undefined;
+    if (!line) return;
+    const qty = line.qty - 1;
+    if (qty <= 0 || !product) {
+      setCart((current) => current.filter((item) => item.lineKey !== lineKey));
+      return;
+    }
+    setCart((current) => current.map((item) => item.lineKey === lineKey
+      ? { ...item, ...pricedLine(product, qty, item.manualPriceLevelId), qty, quantity: qty }
+      : item));
   }
 
-  function changePriceLevel(productId: string, manualPriceLevelId: string) {
-    const product = getProduct(productId);
-    if (!product) return;
-    setCart((current) => current.map((item) => item.id === productId
+  function changePriceLevel(lineKey: string, manualPriceLevelId: string) {
+    const line = cart.find((item) => item.lineKey === lineKey);
+    const product = line ? getProduct(line.id) : undefined;
+    if (!line || !product) return;
+    setCart((current) => current.map((item) => item.lineKey === lineKey
       ? { ...item, ...pricedLine(product, item.qty, manualPriceLevelId || null) }
       : item));
   }
 
-  function remove(productId: string) {
+  function remove(lineKey: string) {
     if (restaurantCheckout || laundryCheckout) {
-      window.alert(
-        restaurantCheckout
-          ? "Item pesanan meja dikunci di Kasir. Ubah dari halaman Meja."
-          : "Item pesanan laundry dikunci di Kasir. Ubah dari halaman Laundry."
-      );
+      window.alert(restaurantCheckout
+        ? "Item pesanan meja dikunci di Kasir. Ubah dari halaman Meja."
+        : "Item pesanan laundry dikunci di Kasir. Ubah dari halaman Laundry.");
       return;
     }
+    setCart((current) => current.filter((item) => item.lineKey !== lineKey));
+  }
 
-    setCart((current) =>
-      current.filter(
-        (item) => item.id !== productId
-      )
-    );
+  function increaseProduct(productId: string) {
+    const product = getProduct(productId);
+    if (product) addToCart(product);
+  }
+
+  function decreaseProduct(productId: string) {
+    const line = cart.find((item) => item.id === productId && !item.manualPriceLevelId)
+      ?? cart.find((item) => item.id === productId);
+    if (line) decrease(line.lineKey);
+  }
+
+  function setProductQuantity(productId: string, quantity: number) {
+    const lines = cart.filter((item) => item.id === productId);
+    if (lines.length > 1) {
+      window.alert("Produk ini memiliki beberapa baris harga. Ubah jumlah tiap baris dari keranjang.");
+      return;
+    }
+    if (lines[0]) setQuantity(lines[0].lineKey, quantity);
+    else if (quantity > 0) increaseProduct(productId);
   }
 
   function clearCart() {
@@ -1087,10 +1125,10 @@ export default function TransactionPage() {
   );
 
   const cartQuantityById = useMemo(
-    () =>
-      new Map(
-        cart.map((item) => [item.id, item.qty])
-      ),
+    () => cart.reduce((quantities, item) => {
+      quantities.set(item.id, (quantities.get(item.id) ?? 0) + item.qty);
+      return quantities;
+    }, new Map<string, number>()),
     [cart]
   );
 
@@ -1404,6 +1442,7 @@ export default function TransactionPage() {
             productId: item.parentProductId ?? item.id,
             variantId: item.productVariantId ?? null,
             priceLevelId: item.manualPriceLevelId ?? null,
+            lineKey: item.lineKey,
             quantity: item.qty, note: item.note?.trim() ?? "",
           })),
         });
@@ -1418,6 +1457,7 @@ export default function TransactionPage() {
               productId: item.parentProductId ?? item.id,
               variantId: item.productVariantId ?? null,
               priceLevelId: item.manualPriceLevelId ?? null,
+              lineKey: item.lineKey,
               quantity: item.qty, note: item.note?.trim() ?? "",
             })),
           });
@@ -1683,9 +1723,9 @@ export default function TransactionPage() {
               onSearchChange={setSearch}
               onCategoryChange={setKategori}
               onAdd={addToCart}
-              onIncrease={increase}
-              onDecrease={decrease}
-              onQuantityChange={setQuantity}
+              onIncrease={increaseProduct}
+              onDecrease={decreaseProduct}
+              onQuantityChange={setProductQuantity}
               quantityById={cartQuantityById}
             />
 
