@@ -21,6 +21,7 @@ export async function getRetailPriceOverridePolicy(): Promise<RetailPriceOverrid
 
 export type CreateSaleQuoteRequest = {
   outletId: string;
+  requestPriceApproval?: boolean;
   customerId?: string | null;
   discountCode?: string | null;
   discountPercent?: number;
@@ -54,7 +55,10 @@ export type SaleQuote = {
   outletId: string;
   customerId: string | null;
   expiresAt: string;
-  status: "quoted" | "expired" | "consumed";
+  status: "quoted" | "expired" | "consumed" | "pending_approval" | "rejected" | "abandoned";
+  approvalRequired?: boolean;
+  approvalActorUserId?: string | null;
+  approvalDecisionReason?: string | null;
   stockReserved: false;
   lines: SaleQuoteLine[];
   subtotal: number;
@@ -193,4 +197,20 @@ export async function abandonPreparedCashSale(input: CashSaleCommitRequest): Pro
   if (response.data.status !== "abandoned")
     throw new Error("Server belum memastikan attempt ditutup. Jangan membuat tagihan baru.");
   return response.data;
+}
+
+export type PendingPriceApproval = { requesterId: string; quote: SaleQuote };
+
+export async function listPriceApprovals(outletId: string): Promise<PendingPriceApproval[]> {
+  const { data } = await api.get<PendingPriceApproval[]>("/api/retail/price-approvals", {
+    headers: { "X-Outlet-Id": outletId },
+  });
+  return data;
+}
+
+export async function decidePriceApproval(quote: SaleQuote, approve: boolean, reason: string): Promise<SaleQuote> {
+  const { data } = await api.post<SaleQuote>(`/api/retail/price-approvals/${encodeURIComponent(quote.quoteId)}/decision`,
+    { quoteVersion: quote.quoteVersion, approve, reason },
+    { headers: { "X-Outlet-Id": quote.outletId } });
+  return data;
 }
