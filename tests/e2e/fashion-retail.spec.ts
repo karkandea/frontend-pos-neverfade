@@ -18,8 +18,8 @@ const wholesaleId = "44444444-4444-4444-4444-444444444444";
 const resellerId = "55555555-5555-5555-5555-555555555555";
 const catalog = {
   priceLevels: [
-    { id: wholesaleId, code: "grosir", name: "Grosir", sortOrder: 1, active: true },
-    { id: resellerId, code: "reseller", name: "Reseller", sortOrder: 2, active: true },
+    { id: wholesaleId, code: "grosir", name: "Grosir", sortOrder: 1, active: true, allowBelowMinimum: false },
+    { id: resellerId, code: "reseller", name: "Reseller", sortOrder: 2, active: true, allowBelowMinimum: true },
   ],
   products: [
     {
@@ -65,6 +65,7 @@ const catalog = {
           priceLevelCode: "grosir",
           priceLevelName: "Grosir",
           priceLevelSortOrder: 1,
+          priceLevelAllowBelowMinimum: false,
           minQuantity: 6,
           unitPrice: 85000,
         },
@@ -76,6 +77,7 @@ const catalog = {
           priceLevelCode: "reseller",
           priceLevelName: "Reseller",
           priceLevelSortOrder: 2,
+          priceLevelAllowBelowMinimum: true,
           minQuantity: 999,
           unitPrice: 80000,
         },
