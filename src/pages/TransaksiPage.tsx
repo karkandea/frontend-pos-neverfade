@@ -7,12 +7,16 @@ import {
 } from "react";
 
 import AppShell from "../components/layout/AppShell";
+import TransactionPriceAudit from "../components/kasir/TransactionPriceAudit";
+import { useAuthStore } from "../stores/auth";
+import { useTenantContextStore } from "../stores/tenantContext";
 import { useDialogFocus } from "../components/kasir/useDialogFocus";
 import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 
 type TransactionItem = {
   id: string;
+  transactionItemId?: string;
   nama: string;
   hargaJual: number;
   qty: number;
@@ -134,6 +138,8 @@ function TransactionHistory({ search, setSearch }: {
   search: string;
   setSearch: (search: string) => void;
 }) {
+  const role = useAuthStore(state => state.user?.role);
+  const showAudit = useTenantContextStore(state => state.hasCapability("multi_pricing")) && (role === "owner" || role === "admin");
   const [transactions, setTransactions] =
     useState<Transaction[]>([]);
 
@@ -589,7 +595,7 @@ function TransactionHistory({ search, setSearch }: {
 
                 <div className="transaction-detail-items" aria-label="Item transaksi">
                   {selected.items.map((item) => (
-                    <div className="transaction-detail-item" key={item.id}>
+                    <div className="transaction-detail-item" key={item.transactionItemId ?? item.id}>
                       <div className="transaction-detail-item-info">
                         <strong>{item.nama}</strong>
                         <small>{item.qty} × {rupiah(item.hargaJual)}</small>
@@ -598,6 +604,8 @@ function TransactionHistory({ search, setSearch }: {
                     </div>
                   ))}
                 </div>
+
+                {showAudit && selected.status === "paid" && <TransactionPriceAudit key={selected.id} transactionId={selected.id} items={selected.items} />}
 
                 <div className="form-grid-2">
                   <div className="form-group">
