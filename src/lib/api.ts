@@ -81,7 +81,8 @@ api.interceptors.request.use((config) => {
   // Selection is validated against the authenticated user's outlet assignment on the API.
   // Omitting the header preserves the server-resolved default outlet for older clients.
   const activeOutletId = getActiveOutletId();
-  if (activeOutletId && (
+  if (activeOutletId && !config.headers.has("X-Outlet-Id") && (
+    config.url === "/api/stock-transfers" || config.url?.startsWith("/api/stock-transfers/") ||
     config.url === "/api/products" || config.url?.startsWith("/api/products/") ||
     config.url === "/api/stock-history" || config.url?.startsWith("/api/stock-history/") ||
     config.url?.startsWith("/api/retail/") ||

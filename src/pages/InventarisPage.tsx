@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import AppShell from "../components/layout/AppShell";
+import StockTransfersPanel from "../components/inventory/StockTransfersPanel";
 import api from "../lib/api";
 import { OUTLET_CHANGED_EVENT } from "../lib/outlet";
 
@@ -244,6 +245,8 @@ export default function InventarisPage() {
 
           </div>
         </div>
+
+        <StockTransfersPanel products={products} onChanged={() => void load()} />
 
         <div className="table-card">
 
