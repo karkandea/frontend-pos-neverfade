@@ -7,6 +7,7 @@ import {
 import AppShell from "../components/layout/AppShell";
 import OutletSettingsCard from "../components/settings/OutletSettingsCard";
 import WhatsAppSettingsCard from "../components/settings/WhatsAppSettingsCard";
+import WhatsAppOutboxCard from "../components/settings/WhatsAppOutboxCard";
 import MfaSettingsCard from "../components/settings/MfaSettingsCard";
 import { useAuthStore } from "../stores/auth";
 import { useTenantContextStore } from "../stores/tenantContext";
@@ -319,7 +320,7 @@ export default function PengaturanPage() {
             </div>
 
             <OutletSettingsCard />
-            <WhatsAppSettingsCard />
+            <> <WhatsAppSettingsCard /> <WhatsAppOutboxCard /> </>
             <MfaSettingsCard />
 
             {hasMultiPricing && priceOverridePolicy ? (

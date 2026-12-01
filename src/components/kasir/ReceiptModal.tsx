@@ -45,11 +45,14 @@ type Customer = {
 
 type SendReceiptResponse = {
   phoneMasked: string;
+  state?: string;
+  messageId?: string;
 };
 
 type ReceiptAvailability = {
   configured: boolean;
   connected: boolean;
+  queueAllowed?: boolean;
   status: string;
 };
 
@@ -100,6 +103,9 @@ export default function ReceiptModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const [whatsAppOpen, setWhatsAppOpen] = useState(false);
   const [phone, setPhone] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [queueAllowed, setQueueAllowed] = useState(false);
+  const [queuedReceipt, setQueuedReceipt] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendMessage, setSendMessage] = useState("");
   const [sendError, setSendError] = useState("");
@@ -113,6 +119,9 @@ export default function ReceiptModal({
       const timer = window.setTimeout(() => {
         setWhatsAppOpen(false);
         setPhone("");
+        setConsent(false);
+        setQueueAllowed(false);
+        setQueuedReceipt(false);
         setSendMessage("");
         setSendError("");
       }, 0);
@@ -152,10 +161,12 @@ export default function ReceiptModal({
 
   async function checkReceiptReadiness() {
     setReadiness("checking");
+    setQueueAllowed(false);
     try {
       const result = await api.get<ReceiptAvailability>(
         `/api/transactions/${transactionId}/receipt/whatsapp/status`
       );
+      setQueueAllowed(result.data.queueAllowed === true);
       setReadiness(result.data.connected ? "connected" : "unavailable");
     } catch {
       // Do not claim readiness when the status endpoint is unreachable.
@@ -168,7 +179,11 @@ export default function ReceiptModal({
       setSendError("Nomor WhatsApp customer tidak valid.");
       return;
     }
-    if (readiness === "unavailable") {
+    if (queueAllowed && !consent) {
+      setSendError("Konfirmasi izin pelanggan terlebih dahulu.");
+      return;
+    }
+    if (readiness === "unavailable" && !queueAllowed) {
       setSendError("WhatsApp outlet belum terhubung. Gunakan kirim manual atau hubungkan nomor outlet di Pengaturan → WhatsApp.");
       return;
     }
@@ -180,12 +195,18 @@ export default function ReceiptModal({
     try {
       const response = await api.post<SendReceiptResponse>(
         `/api/transactions/${transactionId}/receipt/whatsapp`,
-        { phone: phone.trim() }
+        { phone: phone.trim(), consent }
       );
 
-      setSendMessage(
-        `Struk berhasil dikirim ke ${response.data.phoneMasked}.`
-      );
+      const state = response.data.state;
+      setQueuedReceipt(Boolean(response.data.messageId));
+      const label: Record<string, string> = {
+        queued: "Struk masuk antrean", retry: "Struk menunggu perangkat terhubung",
+        sending: "Struk sedang diproses", accepted: "Struk diterima gateway (belum terverifikasi sampai ke pelanggan)",
+        delivered: "Struk terkonfirmasi diterima", failed: "Struk gagal; minta admin memeriksa antrean",
+        unknown: "Status pengiriman tidak pasti; jangan kirim ulang, minta admin rekonsiliasi"
+      };
+      setSendMessage(`${state ? label[state] ?? "Status belum diketahui" : "Struk diproses"} · ${response.data.phoneMasked}.`);
     } catch (error) {
       setSendError(getErrorMessage(error));
     } finally {
@@ -329,6 +350,8 @@ export default function ReceiptModal({
                     setPhone(event.target.value);
                     setSendError("");
                     setSendMessage("");
+                    setConsent(false);
+                    setQueuedReceipt(false);
                   }}
                   disabled={sending}
                 />
@@ -338,8 +361,10 @@ export default function ReceiptModal({
                 Kirim otomatis memakai nomor outlet yang terhubung; kirim manual membuka draft
                 di WhatsApp perangkat ini dan tetap perlu menekan Kirim.
               </small>
+              {queueAllowed && <label><input type="checkbox" checked={consent} disabled={sending || queuedReceipt} onChange={e => setConsent(e.target.checked)}/> Pelanggan mengizinkan struk dikirim ke nomor ini.</label>}
               {readiness === "checking" ? <p role="status">Memeriksa WhatsApp outlet...</p> : null}
-              {readiness === "unavailable" ? (
+              {readiness === "unavailable" && queueAllowed ? <p role="status">Perangkat offline. Struk dapat masuk antrean dan diproses setelah perangkat tersambung.</p> : null}
+              {readiness === "unavailable" && !queueAllowed ? (
                 <p role="status">WhatsApp outlet belum tersambung. Kirim manual tetap bisa dipakai.
                   Owner/admin dapat menghubungkan nomor lewat Pengaturan → WhatsApp.</p>
               ) : null}
@@ -379,7 +404,7 @@ export default function ReceiptModal({
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={sending || !manualWhatsAppUrl}
+                  disabled={sending || queuedReceipt || queueAllowed || !manualWhatsAppUrl}
                   onClick={() => {
                     if (manualWhatsAppUrl) {
                       window.open(manualWhatsAppUrl, "_blank", "noopener,noreferrer");
@@ -391,10 +416,10 @@ export default function ReceiptModal({
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={sending || readiness === "checking" || readiness === "unavailable" || !manualWhatsAppUrl}
+                  disabled={sending || readiness === "checking" || (readiness === "unavailable" && !queueAllowed) || (queueAllowed && !consent && !queuedReceipt) || !manualWhatsAppUrl}
                   onClick={() => void sendWhatsAppReceipt()}
                 >
-                  {sending ? "Mengirim..." : sendMessage ? "Kirim Ulang Otomatis" : "Kirim Otomatis"}
+                  {sending ? "Memproses..." : queuedReceipt ? "Cek status" : queueAllowed ? "Antrekan struk" : sendMessage ? "Kirim Ulang Otomatis" : "Kirim Otomatis"}
                 </button>
               </div>
             </div>
