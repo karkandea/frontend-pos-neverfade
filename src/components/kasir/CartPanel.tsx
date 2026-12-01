@@ -28,6 +28,11 @@ type Props = {
   submitting: boolean;
   locked?: boolean;
   priceOverrideEnabled?: boolean;
+  priceApprovalRequired?: boolean;
+  priceApprovalReady?: boolean;
+  priceApprovalMessage?: string;
+  priceApprovalBusy?: boolean;
+  onRequestPriceApproval?: () => void;
 
   items: CartItem[];
   customers: Customer[];
@@ -76,6 +81,11 @@ export default function CartPanel({
   submitting,
   locked = false,
   priceOverrideEnabled = false,
+  priceApprovalRequired = false,
+  priceApprovalReady = false,
+  priceApprovalMessage = "",
+  priceApprovalBusy = false,
+  onRequestPriceApproval,
   items,
   customers,
 
@@ -121,6 +131,7 @@ export default function CartPanel({
   const checkoutDisabled =
     items.length === 0 ||
     invalidPriceOverride ||
+    (priceApprovalRequired && !priceApprovalReady) || priceApprovalBusy ||
     submitting ||
     !totalsValid ||
     (paymentMethod === "tunai" && paid < total);
@@ -299,7 +310,7 @@ export default function CartPanel({
                             aria-expanded={openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)}
                             onClick={() => setOpenPriceOverrides((current) => ({
                               ...current, [item.lineKey]: !(current[item.lineKey] ?? Boolean(item.priceOverride)),
-                            }))}>{item.priceOverride ? "Edit harga khusus" : "Ubah harga"}</button>
+                            }))}>{item.priceOverride ? "Edit harga khusus" : priceApprovalRequired ? "Ajukan harga khusus" : "Ubah harga"}</button>
                           {(openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)) ? (
                             <div className="cart-price-override-fields">
                               <small>Harga normal: {rupiah(item.referenceUnitPrice ?? item.hargaJual)}</small>
@@ -461,6 +472,17 @@ export default function CartPanel({
               ) : null}
             </div>
 
+            {priceApprovalRequired && items.some(item => item.priceOverride) && (
+              <div className="payment-recovery-banner" role="status">
+                <strong>Harga khusus membutuhkan persetujuan owner.</strong>
+                <span>{priceApprovalMessage || "Ajukan harga sebelum menerima uang."}</span>
+                <button type="button" className="btn-secondary"
+                  disabled={invalidPriceOverride || submitting || locked || priceApprovalBusy || !totalsValid}
+                  onClick={onRequestPriceApproval}>
+                  {priceApprovalBusy ? "Memeriksa..." : priceApprovalReady ? "Periksa persetujuan" : "Ajukan / periksa persetujuan"}
+                </button>
+              </div>
+            )}
             <div className="payment-method">
               <div className="payment-label">
                 Metode Pembayaran
@@ -507,7 +529,7 @@ export default function CartPanel({
               ) : null}
             </div>
 
-            {paymentMethod === "tunai" && (
+            {paymentMethod === "tunai" && (!priceApprovalRequired || priceApprovalReady) && (
               <div className="cash-input-wrap">
                 <label htmlFor="cash-received">Uang Diterima</label>
 
