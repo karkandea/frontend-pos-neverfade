@@ -82,6 +82,7 @@ api.interceptors.request.use((config) => {
   // Omitting the header preserves the server-resolved default outlet for older clients.
   const activeOutletId = getActiveOutletId();
   if (activeOutletId && !config.headers.has("X-Outlet-Id") && (
+    (config.url?.startsWith("/api/customers/") && config.url.endsWith("/notification-consent")) ||
     config.url === "/api/whatsapp/outbox" || config.url?.startsWith("/api/whatsapp/outbox/") ||
     config.url === "/api/register-shifts" || config.url?.startsWith("/api/register-shifts/") ||
     config.url === "/api/stock-transfers" || config.url?.startsWith("/api/stock-transfers/") ||

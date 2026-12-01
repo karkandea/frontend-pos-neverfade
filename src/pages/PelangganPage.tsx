@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import AppShell from "../components/layout/AppShell";
 import api from "../lib/api";
+import { useAuthStore } from "../stores/auth";
+import NotificationConsentCard from "../components/settings/NotificationConsentCard";
 
 type Customer = {
   id: string;
@@ -29,6 +31,7 @@ const emptyForm: Form = {
 };
 
 export default function PelangganPage() {
+  const role = useAuthStore(state => state.user?.role ?? "");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -364,6 +367,8 @@ export default function PelangganPage() {
                   />
                 </div>
               </div>
+              {open && editingId && (role === "owner" || role === "admin") &&
+                <NotificationConsentCard customerId={editingId}/>}
             </div>
 
             <div className="modal-footer">

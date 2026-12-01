@@ -33,6 +33,13 @@ function OutboxList({outlet}: {outlet: string}) {
     const r = await api.get<MessageRow[]>("/api/whatsapp/outbox", {headers:header});
     setRows(r.data); setLoaded(true);
   }
+  async function cancel(row: MessageRow) {
+    if (busy || getActiveOutletId() !== outlet || !window.confirm("Batalkan pesan yang belum dikirim?")) return;
+    setBusy(true); setError("");
+    try { await api.post("/api/whatsapp/outbox/"+row.id+"/cancel", {}, {headers:header}); await reload(); }
+    catch(e) { setError(formatApiError(e)); }
+    finally { setBusy(false); }
+  }
   async function retry(row: MessageRow) {
     if (busy || getActiveOutletId() !== outlet) return;
     setBusy(true); setError("");
@@ -50,6 +57,8 @@ function OutboxList({outlet}: {outlet: string}) {
         <td>{r.attempts}</td><td>{new Date(r.createdAt).toLocaleString("id-ID")}</td>
         <td>{r.state === "failed" && r.attempts < 10 && ["DEVICE_OFFLINE","PREFLIGHT_FAILED","ROUTE_UNAVAILABLE"].includes(r.errorCode ?? "") &&
           <button className="btn-secondary" disabled={busy} onClick={() => void retry(r)}>Retry</button>}
+          {(r.state === "queued" || r.state === "retry") &&
+            <button className="btn-secondary" disabled={busy} onClick={() => void cancel(r)}>Batalkan</button>}
           {r.state === "unknown" && <small>Periksa gateway sebelum tindakan</small>}</td></tr>)}</tbody>
     </table></div>}
   </div>;
