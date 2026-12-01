@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import CartPanel from "../components/kasir/CartPanel";
+import PriceApprovalInbox from "../components/kasir/PriceApprovalInbox";
 import ProductGrid from "../components/kasir/ProductGrid";
 import QrisPaymentModal from "../components/kasir/QrisPaymentModal";
 import ReceiptModal from "../components/kasir/ReceiptModal";
@@ -10,7 +11,7 @@ import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { useAuthStore } from "../stores/auth";
 import { abandonPreparedCashSale, commitCashSale, createSaleQuote, findCommittedCashSale,
-  getCurrentPreparedCashSale, getRetailPriceOverridePolicy, prepareCashSale, type PreparedCashSale } from "../lib/saleQuote";
+  getCurrentPreparedCashSale, getRetailPriceOverridePolicy, getSaleQuote, prepareCashSale, type PreparedCashSale, type SaleQuote } from "../lib/saleQuote";
 import { clearConfirmedCashSale, isDefiniteCashRejection, readPendingCashSale,
   savePendingCashSale, type PendingCashSale } from "../lib/pendingCashSale";
 import { flattenRetailCatalog, getRetailPriceOptions, resolveProductRetailPrice } from "../lib/retailPricing";
@@ -250,13 +251,14 @@ export default function TransactionPage() {
   );
   useEffect(() => {
     let active = true;
-    if (!hasAdvancedRetail || (userRole !== "owner" && userRole !== "admin")) {
+    if (!hasAdvancedRetail || (userRole !== "owner" && userRole !== "admin" && userRole !== "kasir")) {
       setCanOverridePrice(false);
+      setCanRequestPriceApproval(false);
       return () => { active = false; };
     }
     void getRetailPriceOverridePolicy()
-      .then((policy) => { if (active) setCanOverridePrice(policy.enabled && policy.canOverride); })
-      .catch(() => { if (active) setCanOverridePrice(false); });
+      .then((policy) => { if (active) { setCanOverridePrice(policy.enabled && policy.canOverride); setCanRequestPriceApproval(policy.enabled === true && userRole === "kasir"); } })
+      .catch(() => { if (active) { setCanOverridePrice(false); setCanRequestPriceApproval(false); } });
     return () => { active = false; };
   }, [hasAdvancedRetail, userRole]);
   useEffect(() => {
@@ -299,6 +301,11 @@ export default function TransactionPage() {
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [canOverridePrice, setCanOverridePrice] = useState(false);
+  const [canRequestPriceApproval, setCanRequestPriceApproval] = useState(false);
+  const [approval, setApproval] = useState<{ fingerprint: string; quote: SaleQuote } | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
+  const approvalLock = useRef(false);
   const [customerId, setCustomerId] = useState("");
 
   const [discount, setDiscount] = useState(0);
@@ -1115,6 +1122,8 @@ export default function TransactionPage() {
   }
 
   function clearCart() {
+    setApproval(null);
+    setApprovalError("");
     setCart([]);
     setPaid(0);
     setCustomerId("");
@@ -1306,10 +1315,60 @@ export default function TransactionPage() {
     }
   }
 
+  function quoteLines() {
+    return cart.map(item => ({
+      productId: item.parentProductId ?? item.id,
+      variantId: item.productVariantId ?? null,
+      priceLevelId: item.manualPriceLevelId ?? null,
+      lineKey: item.lineKey, quantity: item.qty, note: item.note?.trim() ?? "",
+      priceAdjustment: item.priceOverride ? {
+        unitPrice: item.priceOverride.unitPrice,
+        reason: item.priceOverride.reason,
+        internalNote: item.priceOverride.internalNote ?? "",
+      } : null,
+    }));
+  }
+
+  const requiresPriceApproval = userRole === "kasir" && cart.some(item => item.priceOverride);
+  const approvalFingerprint = JSON.stringify({ tenantId, userId, outletId: getActiveOutletId(),
+    customerId: customerId || null, discount, tax, lines: quoteLines() });
+  const currentApproval = approval?.fingerprint === approvalFingerprint ? approval.quote : null;
+  const approvalReady = currentApproval?.status === "quoted" && currentApproval.approvalRequired === true &&
+    Boolean(currentApproval.approvalActorUserId) && new Date(currentApproval.expiresAt).getTime() > Date.now();
+  const approvalMessage = approvalError || (currentApproval?.status === "rejected"
+    ? "Ditolak: " + (currentApproval.approvalDecisionReason || "Periksa dengan owner.")
+    : currentApproval?.status === "expired" ? "Pengajuan kedaluwarsa. Ajukan kembali."
+    : approvalReady ? "Disetujui owner. Pembayaran tunai dapat dilanjutkan."
+    : currentApproval?.status === "pending_approval" ? "Menunggu owner. Periksa kembali setelah disetujui."
+    : "Ajukan harga khusus sebelum menerima pembayaran.");
+
+  async function requestPriceApproval() {
+    if (!requiresPriceApproval || !canRequestPriceApproval || !s2RetailCashEnabled ||
+        paymentMethod !== "tunai" || approvalLock.current || submitting || pendingCash) return;
+    const outletId = getActiveOutletId();
+    if (!outletId) { setApprovalError("Pilih outlet terlebih dahulu."); return; }
+    approvalLock.current = true; setApprovalBusy(true); setApprovalError("");
+    try {
+      let quote = currentApproval ? await getSaleQuote(currentApproval.quoteId, outletId) : null;
+      if (!quote || quote.status === "expired" || quote.status === "rejected" || quote.status === "abandoned") {
+        quote = await createSaleQuote({ outletId, customerId: customerId || null, discountPercent: discount,
+          requestPriceApproval: true, lines: quoteLines() });
+      }
+      if (!quote.approvalRequired || quote.outletId !== outletId || Math.round(quote.total * 100) !== Math.round(total * 100) ||
+          quote.discountPercent !== discount || quote.taxRatePercent !== tax)
+        throw new Error("Quote server berbeda dari keranjang. Muat ulang harga sebelum mengajukan.");
+      setApproval({ fingerprint: approvalFingerprint, quote });
+    } catch (error) { setApprovalError(getErrorMessage(error)); }
+    finally { approvalLock.current = false; setApprovalBusy(false); }
+  }
+
   async function checkout() {
     // Lock before the first awaited server check. Two fast clicks must not
     // each observe an empty server attempt and create independent quotes.
-    if (cashPreflightLock.current || submissionLock.current || submitting) return;
+    if (cashPreflightLock.current || submissionLock.current || submitting || approvalLock.current) return;
+    if (requiresPriceApproval && (!approvalReady || paymentMethod !== "tunai")) {
+      window.alert("Harga khusus belum disetujui owner. Jangan terima pembayaran."); return;
+    }
     cashPreflightLock.current = true;
     try {
     if (s2RetailCashEnabled && tenantId && userId) {
@@ -1491,7 +1550,9 @@ export default function TransactionPage() {
             attempt.cartFingerprint !== fingerprint))
           throw new Error("Ada transaksi tunai sebelumnya yang belum pasti. Pulihkan transaksi itu sebelum membuka pembayaran lain.");
         if (!attempt) {
-          const quote = await createSaleQuote({
+          const quote = requiresPriceApproval && currentApproval
+            ? await getSaleQuote(currentApproval.quoteId, outletId)
+            : await createSaleQuote({
             outletId, customerId: customerId || null, discountPercent: discount,
             lines: cart.map((item) => ({
               productId: item.parentProductId ?? item.id,
@@ -1509,7 +1570,7 @@ export default function TransactionPage() {
           // No payment is attempted when the server disagrees with the shown
           // total or configured tax. Client totals never override quote money.
           const cents = (value: number) => Math.round(value * 100);
-          if (quote.status !== "quoted" || quote.outletId !== outletId ||
+          if (quote.status !== "quoted" || (requiresPriceApproval && (!quote.approvalRequired || !quote.approvalActorUserId)) || quote.outletId !== outletId ||
               quote.discountPercent !== discount || quote.taxRatePercent !== tax ||
               cents(quote.total) !== cents(total))
             throw new Error("Total atau pajak dari server berbeda. Muat ulang keranjang dan pengaturan sebelum menerima pembayaran.");
@@ -1725,6 +1786,8 @@ export default function TransactionPage() {
           </div>
         ) : null}
 
+        {s2RetailCashEnabled && hasAdvancedRetail && userRole === "owner" && <PriceApprovalInbox key={cashOutletRevision} />}
+
         {s2RetailCashEnabled && cashRecoveryError ? (
           <div className="payment-recovery-banner" role="alert">
             <strong>Status transaksi tunai perlu perhatian.</strong>
@@ -1779,7 +1842,12 @@ export default function TransactionPage() {
                 submitting || qrisStatus === "pending"
               }
               locked={Boolean(laundryCheckout || pendingCash)}
-              priceOverrideEnabled={canOverridePrice && s2RetailCashEnabled && !restaurantCheckout && !laundryCheckout}
+              priceOverrideEnabled={(canOverridePrice || canRequestPriceApproval) && s2RetailCashEnabled && paymentMethod === "tunai" && !restaurantCheckout && !laundryCheckout}
+              priceApprovalRequired={requiresPriceApproval}
+              priceApprovalReady={approvalReady}
+              priceApprovalMessage={approvalMessage}
+              priceApprovalBusy={approvalBusy}
+              onRequestPriceApproval={canRequestPriceApproval ? () => void requestPriceApproval() : undefined}
               items={cart}
               customers={customers}
               customerId={customerId}
