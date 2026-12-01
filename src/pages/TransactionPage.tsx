@@ -7,6 +7,7 @@ import QrisPaymentModal from "../components/kasir/QrisPaymentModal";
 import ReceiptModal from "../components/kasir/ReceiptModal";
 import PaymentSuccessModal from "../components/kasir/PaymentSuccessModal";
 import AppShell from "../components/layout/AppShell";
+import RegisterShiftPanel from "../components/kasir/RegisterShiftPanel";
 import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { useAuthStore } from "../stores/auth";
@@ -1708,6 +1709,10 @@ export default function TransactionPage() {
 
         </div>
 
+
+        {(userRole === "owner" || userRole === "admin" || userRole === "kasir") && userId && tenantId &&
+          <RegisterShiftPanel userId={userId} tenantId={tenantId} role={userRole}
+            refreshKey={String(cashOutletRevision) + ":" + (cashSuccess?.transactionId ?? "")} />}
 
         {restaurantCheckout ? (
           <div className="restaurant-checkout-banner" role="status">
