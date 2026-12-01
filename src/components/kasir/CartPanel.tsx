@@ -310,7 +310,7 @@ export default function CartPanel({
                             aria-expanded={openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)}
                             onClick={() => setOpenPriceOverrides((current) => ({
                               ...current, [item.lineKey]: !(current[item.lineKey] ?? Boolean(item.priceOverride)),
-                            }))}>{item.priceOverride ? "Edit harga khusus" : priceApprovalRequired ? "Ajukan harga khusus" : "Ubah harga"}</button>
+                            }))}>{item.priceOverride ? "Edit harga khusus" : onRequestPriceApproval ? "Ajukan harga khusus" : "Ubah harga"}</button>
                           {(openPriceOverrides[item.lineKey] ?? Boolean(item.priceOverride)) ? (
                             <div className="cart-price-override-fields">
                               <small>Harga normal: {rupiah(item.referenceUnitPrice ?? item.hargaJual)}</small>
