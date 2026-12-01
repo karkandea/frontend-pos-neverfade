@@ -9,7 +9,11 @@ type Product = {
   nama: string;
   kategori: string;
   stok: number;
+  active?: boolean;
+  tracksStock?: boolean;
 };
+
+type StockSku = { productVariantId: string | null; sku: string; label: string; stok: number };
 
 type Settings = {
   minStok: number;
@@ -18,6 +22,8 @@ type Settings = {
 type StockHistory = {
   id: string;
   produkNama: string;
+  variantSku?: string;
+  variantLabel?: string;
   tipe: string;
   jumlah: number;
   stokAkhir: number;
@@ -59,15 +65,43 @@ export default function InventarisPage() {
   const [open, setOpen] =
     useState(false);
 
+  const [skus, setSkus] = useState<StockSku[]>([]);
+  const [skuKey, setSkuKey] = useState("");
+  const [movementId, setMovementId] = useState("");
+  const [skuLoading, setSkuLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const selectedSku = skus.find(s => (s.productVariantId ?? "base") === skuKey);
+
   const [form, setForm] =
     useState<Form>(emptyForm);
 
   useEffect(() => {
     void load();
-    const onOutletChanged = () => void load();
+    const onOutletChanged = () => { setOpen(false); setSkus([]); setSkuKey(""); void load(); };
     window.addEventListener(OUTLET_CHANGED_EVENT, onOutletChanged);
     return () => window.removeEventListener(OUTLET_CHANGED_EVENT, onOutletChanged);
   }, []);
+
+  useEffect(() => {
+    if (!open || !form.produkId) return;
+    const controller = new AbortController();
+    setSkuLoading(true);
+    setSkus([]);
+    setSkuKey("");
+    api.get<StockSku[]>("/api/stock-history/skus", {
+      params: { produkId: form.produkId }, signal: controller.signal
+    }).then(({data}) => {
+      if (controller.signal.aborted) return;
+      setSkus(data);
+      if (data.length === 1) setSkuKey(data[0].productVariantId ?? "base");
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("SKU tidak dapat dimuat. Pilih ulang produk.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setSkuLoading(false);
+    });
+    return () => controller.abort();
+  }, [open, form.produkId]);
 
   async function load() {
     setLoading(true);
@@ -96,6 +130,11 @@ export default function InventarisPage() {
       tipe,
     });
 
+    setSkus([]);
+    setSkuKey("");
+    setError("");
+    setSkuLoading(false);
+    setMovementId(crypto.randomUUID());
     setOpen(true);
   }
 
@@ -110,6 +149,8 @@ export default function InventarisPage() {
       HTMLTextAreaElement
     >
   ) {
+    if (e.target.name === "produkId") { setSkuLoading(Boolean(e.target.value)); setSkus([]); setSkuKey(""); }
+    setError("");
     setForm({
       ...form,
       [e.target.name]:
@@ -121,8 +162,20 @@ export default function InventarisPage() {
   }
 
   async function save() {
+    if (saving || skuLoading || !selectedSku || !form.keterangan.trim()) return;
+    if (form.tipe !== "penyesuaian" && (!Number.isInteger(form.jumlah) || form.jumlah <= 0)) {
+      setError("Jumlah harus bilangan bulat positif."); return;
+    }
+    if (form.tipe === "penyesuaian" && (!Number.isInteger(form.stokFinal) || form.stokFinal < 0)) {
+      setError("Stok fisik harus bilangan bulat non-negatif."); return;
+    }
+    setSaving(true);
+    setError("");
     const payload = {
+      movementId,
       produkId: form.produkId,
+      productVariantId: selectedSku.productVariantId,
+      expectedStok: form.tipe === "penyesuaian" ? selectedSku.stok : undefined,
       tipe: form.tipe,
       jumlah: Number(form.jumlah),
       stokFinal:
@@ -132,13 +185,15 @@ export default function InventarisPage() {
       keterangan: form.keterangan,
     };
 
-    await api.post(
-      "/api/stock-history",
-      payload
-    );
-
-    closeModal();
-    await load();
+    try {
+      await api.post("/api/stock-history", payload);
+      closeModal();
+      await load();
+    } catch {
+      setError("Mutasi belum tersimpan atau belum terkonfirmasi. Periksa riwayat dan muat ulang sebelum mencoba lagi.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -287,7 +342,7 @@ export default function InventarisPage() {
                 history.map((h) => (
                   <tr key={h.id}>
                     <td>{h.tanggal}</td>
-                    <td>{h.produkNama}</td>
+                    <td>{h.produkNama}{h.variantSku ? " — " + h.variantSku : ""}</td>
                     <td>{h.tipe}</td>
                     <td>{h.jumlah}</td>
                     <td>{h.stokAkhir}</td>
@@ -336,7 +391,7 @@ export default function InventarisPage() {
                     Pilih Produk
                   </option>
 
-                  {products.map((p) => (
+                  {products.filter(p => p.active !== false && p.tracksStock !== false).map((p) => (
                     <option
                       key={p.id}
                       value={p.id}
@@ -347,6 +402,15 @@ export default function InventarisPage() {
                 </select>
               </div>
 
+              {form.produkId && <div className="form-group">
+                <label>SKU / Varian</label>
+                <select value={skuKey} onChange={e => { setSkuKey(e.target.value); setError(""); }} disabled={skuLoading || saving}>
+                  <option value="">{skuLoading ? "Memuat SKU..." : "Pilih SKU"}</option>
+                  {skus.map(s => <option key={s.productVariantId ?? "base"} value={s.productVariantId ?? "base"}>{s.sku} — {s.label} (stok {s.stok})</option>)}
+                </select>
+                {selectedSku && <p>Stok sistem outlet: {selectedSku.stok}</p>}
+                {selectedSku && form.tipe === "penyesuaian" && <p>Selisih: {form.stokFinal - selectedSku.stok}</p>}
+              </div>}
               <div className="form-group">
                 <label>Tipe</label>
 
@@ -389,10 +453,12 @@ export default function InventarisPage() {
 
               <div className="form-group">
                 <label>
-                  Keterangan
+                  Alasan mutasi (wajib)
                 </label>
 
                 <textarea
+                  required
+                  maxLength={500}
                   name="keterangan"
                   value={
                     form.keterangan
@@ -402,6 +468,7 @@ export default function InventarisPage() {
               </div>
             </div>
 
+            {error && <p role="alert">{error}</p>}
             <div className="modal-footer">
               <button
                 className="btn-secondary"
@@ -412,6 +479,7 @@ export default function InventarisPage() {
 
               <button
                 className="btn-primary"
+                disabled={saving || skuLoading || !selectedSku || !form.keterangan.trim()}
                 onClick={save}
               >
                 Simpan
