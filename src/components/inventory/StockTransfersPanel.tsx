@@ -12,6 +12,9 @@ type SendDraft = { requestId: string; sourceOutletId: string; destinationOutletI
 type ReceiptDraft = { id: string; outletId: string; discrepancyReason: string | null;
   lines: { lineId: string; quantity: number }[] };
 type Capability = { enabled: boolean; outletId: string };
+type Resolution = { lineId: string; recoveredQuantity: number; lostQuantity: number; reason: string; resolvedBy: string; resolvedAt: string };
+type Reconciliation = { canReconcile: boolean; resolutions: Resolution[] };
+
 
 const stateLabel: Record<string, string> = {
   in_transit: "Dalam perjalanan", received: "Diterima", received_with_discrepancy: "Diterima dengan selisih",
@@ -41,6 +44,7 @@ function OutletTransferPanel({ selectedOutlet, products, onChanged }: { selected
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Transfer | null>(null);
+  const [reconciling, setReconciling] = useState<Transfer | null>(null);
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [discrepancyReason, setDiscrepancyReason] = useState("");
   const [pendingSend, setPendingSend] = useState<SendDraft | null>(null);
@@ -169,9 +173,15 @@ function OutletTransferPanel({ selectedOutlet, products, onChanged }: { selected
         <td>{outletName(t.sourceOutletId)} → {outletName(t.destinationOutletId)}<br/>{t.reason}</td>
         <td>{t.lines.map(l => <div key={l.id}>{l.sku}: {l.sentQuantity} dikirim / {l.receivedQuantity ?? "—"} diterima</div>)}</td>
         <td>{stateLabel[t.status] ?? t.status}{t.discrepancyReason && <p>{t.discrepancyReason}</p>}</td>
-        <td>{t.destinationOutletId === active && t.status === "in_transit" && <button className="btn-secondary" disabled={busy || !!pendingReceipt} onClick={() => startReceive(t)}>Terima</button>}</td>
+        <td>{t.destinationOutletId === active && t.status === "in_transit" && <button className="btn-secondary" disabled={busy || !!pendingReceipt} onClick={() => startReceive(t)}>Terima</button>}
+        {t.status === "received_with_discrepancy" && <button className="btn-secondary" disabled={busy || !!receipt || !!pendingSend}
+          onClick={() => setReconciling(t)}>Rekonsiliasi selisih</button>}</td>
       </tr>)}</tbody></table></div>
     {!transfers.length && <p>Belum ada transfer.</p>}
+    {reconciling && <ReconciliationPanel key={reconciling.id} transfer={reconciling} outletId={active}
+      onChanged={() => void refresh(active).catch(e => setError(formatApiError(e)))}
+      onClose={() => setReconciling(null)}/>}
+
     {receipt && <fieldset disabled={busy}><legend>Konfirmasi penerimaan</legend>
       <p>{outletName(receipt.sourceOutletId)} → {outletName(receipt.destinationOutletId)}</p>
       {receipt.lines.map(x => <div className="form-group" key={x.id}>
@@ -183,4 +193,80 @@ function OutletTransferPanel({ selectedOutlet, products, onChanged }: { selected
       <button className="btn-secondary" disabled={!!pendingReceipt} onClick={() => setReceipt(null)}>Batal</button>
     </fieldset>}
   </div>;
+}
+
+function ReconciliationPanel({transfer, outletId, onChanged, onClose}: {
+  transfer: Transfer; outletId: string; onChanged: () => void; onClose: () => void;
+}) {
+  const [data, setData] = useState<Reconciliation | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{lineId: string; recoveredQuantity: number; reason: string} | null>(null);
+  const lock = useRef(false);
+  const path = "/api/stock-transfers/" + transfer.id + "/reconciliation";
+  useEffect(() => {
+    const c = new AbortController();
+    api.get<Reconciliation>(path, {...headers(outletId), signal: c.signal})
+      .then(r => { if (!c.signal.aborted) setData(r.data); })
+      .catch(e => { if (!c.signal.aborted) setError(formatApiError(e)); });
+    return () => c.abort();
+  }, [path, outletId]);
+  async function resolve(payload: {lineId: string; recoveredQuantity: number; reason: string}) {
+    if (lock.current || !data?.canReconcile) return;
+    lock.current = true; setBusy(true); setError(""); setPending(payload);
+    try {
+      await api.post(path + "/" + payload.lineId, {recoveredQuantity: payload.recoveredQuantity, reason: payload.reason}, headers(outletId));
+      const r = await api.get<Reconciliation>(path, headers(outletId));
+      setData(r.data); setPending(null); onChanged();
+    } catch(e) { setError(formatApiError(e) + " Periksa status atau ulangi keputusan yang sama."); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  async function reload() {
+    try {
+      const r = await api.get<Reconciliation>(path, headers(outletId));
+      setData(r.data);
+      if (pending && r.data.resolutions.some(x => x.lineId === pending.lineId)) setPending(null);
+      setError("");
+    } catch(e) { setError(formatApiError(e)); }
+  }
+  const shortages = transfer.lines.filter(x => x.receivedQuantity !== null && x.sentQuantity > x.receivedQuantity);
+  return <section className="table-card" style={{padding:16, marginTop:12}}>
+    <h4>Rekonsiliasi selisih transfer</h4>
+    <p>Jumlah penerimaan awal tetap tercatat. Hanya barang susulan yang benar-benar ada di outlet tujuan menambah stok. Sisa selisih dinyatakan hilang; keputusan bersifat final.</p>
+    {error && <p role="alert">{error}</p>}
+    {!data && !error && <p>Memuat status...</p>}
+    {data && shortages.every(l => data.resolutions.some(r => r.lineId === l.id)) && <p role="status">Seluruh selisih sudah direkonsiliasi.</p>}
+    {data && !data.canReconcile && <p>Hanya owner pada outlet tujuan dapat membuat keputusan.</p>}
+    {data && shortages.map(l => {
+      const prior = data.resolutions.find(r => r.lineId === l.id);
+      const shortage = l.sentQuantity - (l.receivedQuantity ?? 0);
+      return <div key={l.id} style={{marginTop:12}}>
+        <strong>{l.sku} · Selisih {shortage}</strong>
+        {prior ? <p>Ditemukan {prior.recoveredQuantity} · Hilang {prior.lostQuantity} · {prior.reason} · {new Date(prior.resolvedAt).toLocaleString("id-ID")}</p>
+          : data.canReconcile ? <ResolveLineForm shortage={shortage} disabled={busy || !!pending}
+              onResolve={(recoveredQuantity, reason) => void resolve({lineId:l.id, recoveredQuantity, reason})}/>
+          : <p>Menunggu keputusan owner.</p>}
+      </div>;
+    })}
+    {pending && <button className="btn-primary" disabled={busy} onClick={() => void resolve(pending)}>Ulangi keputusan</button>}
+    <button className="btn-secondary" disabled={busy} onClick={() => void reload()}>Muat ulang status</button>
+    <button className="btn-secondary" disabled={busy} onClick={onClose}>Tutup detail</button>
+  </section>;
+}
+function ResolveLineForm({shortage, disabled, onResolve}: {
+  shortage: number; disabled: boolean; onResolve: (quantity: number, reason: string) => void;
+}) {
+  const [quantity, setQuantity] = useState("");
+  const [reason, setReason] = useState("");
+  const n = Number(quantity);
+  const valid = quantity.trim() !== "" && Number.isInteger(n) && n >= 0 && n <= shortage && !!reason.trim();
+  return <fieldset disabled={disabled}>
+    <div className="form-group"><label>Barang ditemukan di tujuan<input type="number" min={0} max={shortage} step={1}
+      value={quantity} onChange={e => setQuantity(e.target.value)}/></label></div>
+    {quantity.trim() !== "" && Number.isInteger(n) && n >= 0 && n <= shortage && <p>Barang dinyatakan hilang: {shortage - n}</p>}
+    <div className="form-group"><label>Alasan / bukti pemeriksaan<textarea maxLength={200} value={reason}
+      onChange={e => setReason(e.target.value)}/></label></div>
+    <button type="button" className="btn-primary" disabled={!valid}
+      onClick={() => { if (window.confirm("Simpan keputusan final selisih ini?")) onResolve(n, reason.trim()); }}>Selesaikan selisih</button>
+  </fieldset>;
 }
