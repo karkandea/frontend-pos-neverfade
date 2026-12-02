@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import api, { formatApiError } from "../../lib/api";
 import { getActiveOutletId } from "../../lib/outlet";
 
-type Shift = { id: string; cashierId: string; openingCash: number; closedAt: string | null;
+type Shift = { id: string; cashierId: string; openingCash: number; closedAt: string | null; closedByUserId: string | null;
   expectedCash: number | null; actualCash: number | null; difference: number | null; closeReason: string | null; createdAt: string };
 type Movement = { id: string; kind: string; amount: number; reason: string; createdAt: string };
 type Summary = { shift: Shift; cashSales: number; cashIn: number; cashOut: number; refunds: number; expectedCash: number; movements: Movement[] };
@@ -121,8 +121,41 @@ function ShiftView({ refreshKey, role, tenantId }: { refreshKey: string; role: s
       <p>Modal {money(detail.shift.openingCash)} · Tunai {money(detail.cashSales)} · Masuk {money(detail.cashIn)} · Keluar {money(detail.cashOut)} · Refund {money(detail.refunds)}</p>
       <p>Ekspektasi {money(detail.expectedCash)} · Aktual {detail.shift.actualCash === null ? "—" : money(detail.shift.actualCash)} · Selisih {detail.shift.difference === null ? "—" : money(detail.shift.difference)}</p>
       {detail.shift.closeReason && <p>Alasan: {detail.shift.closeReason}</p>}
+      {detail.shift.closedByUserId && detail.shift.closedByUserId !== detail.shift.cashierId &&
+        <p role="status">Shift dipulihkan oleh owner · {detail.shift.closedByUserId}</p>}
+      {role === "owner" && !detail.shift.closedAt && detail.shift.cashierId !== state.cashierId && !pending &&
+        <RecoverShiftForm key={detail.shift.id + ":" + detail.expectedCash} detail={detail} busy={busy}
+          submit={request => void submit(request)}/>}
+
       {detail.movements.map(m => <p key={m.id}>{labels[m.kind] ?? m.kind}: {money(m.amount)} — {m.reason}</p>)}
       <button className="btn-secondary" onClick={() => setDetail(null)}>Tutup detail</button>
     </div>}
   </div>;
+}
+
+function RecoverShiftForm({ detail, busy, submit }: { detail: Summary; busy: boolean; submit: (request: Request) => void }) {
+  const [actual, setActual] = useState("");
+  const [reason, setReason] = useState("");
+  const numeric = Number(actual);
+  const valid = actual.trim() !== "" && Number.isFinite(numeric) && numeric >= 0 &&
+    numeric <= 1000000000000 && /^\d+(\.\d{1,2})?$/.test(actual.trim());
+  return <details>
+    <summary>Pemulihan shift oleh owner</summary>
+    <fieldset disabled={busy}>
+      <p>Gunakan hanya jika kasir tidak dapat menutup shift. Hitung uang fisik terlebih dahulu.
+        Transaksi yang belum terkonfirmasi harus diselesaikan sebelum shift dapat ditutup.</p>
+      <p>Kas ekspektasi: <strong>{money(detail.expectedCash)}</strong></p>
+      <div className="form-group"><label>Kas aktual<input type="number" min={0} step=".01"
+        value={actual} onChange={e => setActual(e.target.value)}/></label></div>
+      {valid && <p>Selisih: {money(numeric - detail.expectedCash)}</p>}
+      <div className="form-group"><label>Alasan pemulihan<textarea maxLength={200}
+        value={reason} onChange={e => setReason(e.target.value)}/></label></div>
+      <button type="button" className="btn-primary" disabled={!valid || !reason.trim()} onClick={() => {
+        if (window.confirm("Tutup shift kasir ini? Ringkasan kas akan dikunci permanen.")) {
+          submit({path: "/api/register-shifts/" + detail.shift.id + "/recover-close",
+            body: {actualCash: numeric, expectedCash: detail.expectedCash, reason: reason.trim()}});
+        }
+      }}>Tutup shift sebagai owner</button>
+    </fieldset>
+  </details>;
 }
