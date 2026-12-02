@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import AppShell from "../components/layout/AppShell";
 import { useAuthStore } from "../stores/auth";
 import api from "../lib/api";
+import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { getApiError } from "../lib/apiError";
 import type {
   KitchenQueueOrder,
+  KitchenStation,
   KitchenStatus,
   KitchenQueueItem,
 } from "../types/restaurant";
@@ -49,9 +51,25 @@ const timeFormat = new Intl.DateTimeFormat("id-ID", {
 });
 
 export default function KitchenQueuePage() {
+  const userId = useAuthStore(state=>state.user?.id ?? "");
+  const [outletId,setOutletId] = useState(getActiveOutletId);
+  useEffect(()=>{
+    const change=()=>setOutletId(getActiveOutletId());
+    window.addEventListener(OUTLET_CHANGED_EVENT,change);
+    return ()=>window.removeEventListener(OUTLET_CHANGED_EVENT,change);
+  },[]);
+  return <KitchenOutletView key={userId+":"+outletId} outletId={outletId}/>;
+}
+
+function KitchenOutletView({outletId}:{outletId:string}) {
   const isKitchenOperator = useAuthStore((state) => state.user?.role === "dapur");
   const kitchenEndpoint = isKitchenOperator ? "/api/restaurant/kitchen/operator" : "/api/restaurant/kitchen";
   const [orders, setOrders] = useState<KitchenQueueOrder[]>([]);
+  const [station,setStation] = useState<"all" | KitchenStation>("all");
+  const loadSequence = useRef(0);
+  const mutation = useRef(false);
+  const polling = useRef(false);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyItemId, setBusyItemId] = useState("");
@@ -60,7 +78,10 @@ export default function KitchenQueuePage() {
     "all" | "queued" | "preparing" | "ready"
   >("all");
 
-  const loadQueue = useCallback(async (silent = false) => {
+  const loadQueue = useCallback(async (silent = false, force = false) => {
+    if(polling.current && !force) return;
+    polling.current=true;
+    const sequence = ++loadSequence.current;
     if (silent) {
       setRefreshing(true);
     } else {
@@ -71,16 +92,15 @@ export default function KitchenQueuePage() {
 
     try {
       const { data } = await api.get<KitchenQueueOrder[]>(
-        kitchenEndpoint
+        kitchenEndpoint, {headers:outletId?{"X-Outlet-Id":outletId}:{}}
       );
-      setOrders(data);
+      if(sequence===loadSequence.current) setOrders(data);
     } catch (requestError: unknown) {
-      setError(getApiError(requestError).message);
+      if(sequence===loadSequence.current) setError(getApiError(requestError).message);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if(sequence===loadSequence.current){polling.current=false;setLoading(false);setRefreshing(false);}
     }
-  }, [kitchenEndpoint]);
+  }, [kitchenEndpoint,outletId]);
 
   useEffect(() => {
     // Async network loader is intentionally started once on mount.
@@ -88,14 +108,16 @@ export default function KitchenQueuePage() {
     void loadQueue();
 
     const interval = window.setInterval(() => {
-      void loadQueue(true);
+      if(!mutation.current) void loadQueue(true);
     }, 5000);
 
     return () => window.clearInterval(interval);
   }, [loadQueue]);
 
+  const stationOrders = useMemo(()=>orders.map(order=>({...order,items:order.items.filter(item=>
+    station==="all" || (item.kitchenStation??"kitchen")===station)})).filter(order=>order.items.length>0),[orders,station]);
   const counts = useMemo(() => {
-    const items = orders.flatMap((order) => order.items);
+    const items = stationOrders.flatMap((order) => order.items);
 
     return {
       all: items.length,
@@ -105,27 +127,27 @@ export default function KitchenQueuePage() {
       ).length,
       ready: items.filter((item) => item.kitchenStatus === "ready").length,
     };
-  }, [orders]);
+  }, [stationOrders]);
 
   const visibleOrders = useMemo(() => {
-    if (filter === "all") {
-      return orders;
-    }
-
-    return orders
-      .map((order) => ({
-        ...order,
-        items: order.items.filter(
-          (item) => item.kitchenStatus === filter
-        ),
-      }))
-      .filter((order) => order.items.length > 0);
-  }, [orders, filter]);
+    return stationOrders.flatMap(order=>{
+      const batches = new Map<string,KitchenQueueItem[]>();
+      for(const item of order.items){
+        if(filter!=="all" && item.kitchenStatus!==filter)continue;
+        const key=(item.kitchenStation??"kitchen")+":"+(item.dispatchRevision??"legacy");
+        const batch=batches.get(key)??[];
+        batch.push(item);batches.set(key,batch);
+      }
+      return Array.from(batches,([batchKey,items])=>({...order,batchKey,items}));
+    }).sort((a,b)=>Date.parse(a.items[0].queuedAt??a.openedAt)-Date.parse(b.items[0].queuedAt??b.openedAt));
+  }, [stationOrders, filter]);
 
   async function advance(item: KitchenQueueItem) {
     const action = nextAction[item.kitchenStatus];
 
-    if (!action || busyItemId) return;
+    if (!action || busyItemId || mutation.current) return;
+    mutation.current=true;
+    ++loadSequence.current;
 
     setBusyItemId(item.id);
     setError("");
@@ -133,13 +155,16 @@ export default function KitchenQueuePage() {
     try {
       await api.post(
         `${kitchenEndpoint}/items/${item.id}/status`,
-        { status: action.status }
+        { status: action.status }, {headers:outletId?{"X-Outlet-Id":outletId}:{}}
       );
 
-      await loadQueue(true);
+      await loadQueue(true,true);
     } catch (requestError: unknown) {
       setError(getApiError(requestError).message);
     } finally {
+      mutation.current=false;
+      polling.current=false;
+      setRefreshing(false);
       setBusyItemId("");
     }
   }
@@ -150,13 +175,13 @@ export default function KitchenQueuePage() {
         <div className="content-header restaurant-heading">
           <div>
             <h1>Dapur</h1>
-            <p>Antrean aktif dari pesanan meja, diperbarui otomatis.</p>
+            <p>Antrean dine-in dan takeaway per station dan batch, diperbarui otomatis.</p>
           </div>
 
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={refreshing}
+            disabled={refreshing || !!busyItemId}
             onClick={() => void loadQueue(true)}
           >
             {refreshing ? "Memperbarui..." : "Refresh"}
@@ -169,6 +194,11 @@ export default function KitchenQueuePage() {
           </div>
         ) : null}
 
+        <div className="kitchen-filter-bar" aria-label="Station persiapan">
+          {([["all","Semua station"],["kitchen","Kitchen"],["bar","Bar"]] as const).map(([value,label])=>
+            <button type="button" key={value} className={station===value?"restaurant-filter-chip active":"restaurant-filter-chip"}
+              aria-pressed={station===value} onClick={()=>setStation(value)}>{label}</button>)}
+        </div>
         <div className="kitchen-filter-bar" aria-label="Filter status dapur">
           {(
             [
@@ -208,7 +238,7 @@ export default function KitchenQueuePage() {
           <div className="kitchen-order-grid">
             {visibleOrders.map((order) => (
               <article
-                key={order.orderId}
+                key={order.orderId+":"+order.batchKey}
                 className="finance-panel kitchen-order-card"
               >
                 <div className="kitchen-order-header">
@@ -217,6 +247,7 @@ export default function KitchenQueuePage() {
                       {order.orderNumber}
                     </span>
                     <h2>{order.tableName}</h2>
+                    <p>{order.items[0].kitchenStation==="bar"?"Bar":"Kitchen"} · {order.items[0].dispatchRevision!=null?`Batch ${order.items[0].dispatchRevision}`:"Batch lama"}</p>
                     <p>
                       Dibuka {timeFormat.format(new Date(order.openedAt))}
                     </p>
@@ -268,7 +299,7 @@ export default function KitchenQueuePage() {
                           <button
                             type="button"
                             className="btn btn-primary"
-                            disabled={busyItemId === item.id}
+                            disabled={!!busyItemId}
                             onClick={() => void advance(item)}
                           >
                             {busyItemId === item.id

@@ -16,6 +16,7 @@ import { getApiError } from "../lib/apiError";
 import { startRestaurantCheckout } from "../lib/restaurantCheckout";
 import { useAuthStore } from "../stores/auth";
 import type {
+  KitchenStation,
   ModifierCatalog,
   ModifierGroup,
   RestaurantOrder,
@@ -81,6 +82,9 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const [noteDraft, setNoteDraft] = useState("");
   const [modifierTarget,setModifierTarget] = useState<{product:RestaurantProduct; catalog:ModifierCatalog; editing:boolean; orderId?:string} | null>(null);
   const [manageProduct,setManageProduct] = useState("");
+  const [stationEditor,setStationEditor] = useState<{product:RestaurantProduct; original:KitchenStation; station:KitchenStation} | null>(null);
+  const stationLock = useRef(false);
+
   const modifierLock = useRef(false);
 
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
@@ -239,7 +243,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
       sessionStorage.setItem(pendingKey, requestId);
       setPendingRequest(requestId);
       const {data} = await api.post<RestaurantOrder>("/api/restaurant/orders",
-        {orderType:"takeaway", requestId}, {headers:{"X-Outlet-Id":outletId}});
+        {orderType:"takeaway", requestId}, {headers:outletId?{"X-Outlet-Id":outletId}:{}});
       sessionStorage.removeItem(pendingKey); setPendingRequest("");
       setTakeawayMode(true); setTakeawayId(data.status === "open" ? data.id : null);
       await refreshAfterOrder(data.status === "open" ? data : null);
@@ -322,12 +326,34 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     }
   }
 
+  async function editStation(product: RestaurantProduct) {
+    if (!isAdmin || actionBusy || stationLock.current) return;
+    stationLock.current = true; setActionBusy(true); setActionError("");
+    try {
+      const {data} = await api.get<{station:KitchenStation}>(`/api/restaurant/stations/${product.id}`,{headers:outletId?{"X-Outlet-Id":outletId}:{}});
+      setStationEditor({product,original:data.station,station:data.station});
+      setModifierTarget(null);
+    } catch(e) {setActionError(getApiError(e).message);}
+    finally {stationLock.current=false;setActionBusy(false);}
+  }
+  async function saveStation() {
+    if (!stationEditor || actionBusy || stationLock.current) return;
+    stationLock.current=true;setActionBusy(true);setActionError("");
+    try {
+      await api.put(`/api/restaurant/stations/${stationEditor.product.id}`,
+        {expectedStation:stationEditor.original,station:stationEditor.station},{headers:outletId?{"X-Outlet-Id":outletId}:{}});
+      setStationEditor(null);setSuccess("Station menu disimpan. Pesanan lama tidak berubah.");
+    } catch(e) {setActionError(getApiError(e).message);}
+    finally {stationLock.current=false;setActionBusy(false);}
+  }
+
   async function editModifiers(product: RestaurantProduct) {
     if (!isAdmin || actionBusy || modifierLock.current) return;
     modifierLock.current = true; setActionBusy(true); setActionError("");
     try {
       const {data} = await api.get<ModifierCatalog>(`/api/restaurant/modifiers/${product.id}`);
       setModifierTarget({product,catalog:data,editing:true});
+      setStationEditor(null);
     } catch(e) { setActionError(getApiError(e).message); }
     finally {modifierLock.current=false;setActionBusy(false);}
   }
@@ -676,12 +702,14 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                 </div>
               </div>
 
-              {isAdmin && <details><summary>Atur modifier menu</summary>
+              {isAdmin && <details><summary>Pengaturan menu</summary>
                 <select aria-label="Pilih menu untuk modifier" value={manageProduct} onChange={e=>setManageProduct(e.target.value)}>
                   <option value="">Pilih menu</option>{products.map(p=><option key={p.id} value={p.id}>{p.nama}</option>)}
                 </select>
                 <button type="button" className="btn btn-secondary" disabled={actionBusy || !manageProduct}
                   onClick={()=>{const p=products.find(p=>p.id===manageProduct);if(p)void editModifiers(p);}}>Atur pilihan</button>
+                <button type="button" className="btn btn-secondary" disabled={actionBusy || !manageProduct}
+                  onClick={()=>{const p=products.find(p=>p.id===manageProduct);if(p)void editStation(p);}}>Atur station</button>
               </details>}
               <section className="restaurant-open-order-state">
                 <h3>Takeaway</h3>
@@ -800,6 +828,18 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
             </aside>
 
             <main className="finance-panel restaurant-order-panel">
+              {stationEditor && <section className="finance-panel" style={{padding:16}}>
+                <h3>Station menu · {stationEditor.product.nama}</h3>
+                <p>Pengaturan berlaku untuk item baru di semua outlet bisnis. Item yang sudah dibuat tetap di station awal.</p>
+                <label>Tujuan persiapan
+                  <select value={stationEditor.station} disabled={actionBusy} onChange={e=>setStationEditor(old=>old?{...old,station:e.target.value as KitchenStation}:null)}>
+                    <option value="kitchen">Kitchen</option><option value="bar">Bar</option>
+                  </select>
+                </label>
+                <button type="button" className="btn btn-primary" disabled={actionBusy || stationEditor.station===stationEditor.original} onClick={()=>void saveStation()}>Simpan station</button>
+                <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={()=>setStationEditor(null)}>Tutup</button>
+              </section>}
+
               {modifierTarget && (modifierTarget.editing || modifierTarget.orderId===order?.id) && <ModifierPanel
                 key={modifierTarget.product.id+":"+modifierTarget.catalog.version+":"+String(modifierTarget.editing)}
                 product={modifierTarget.product} catalog={modifierTarget.catalog} editing={modifierTarget.editing} busy={actionBusy}
@@ -920,6 +960,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                           >
                             <div className="restaurant-order-item-main">
                               <strong>{item.nama}</strong>
+                              <small>{item.kitchenStation==="bar"?"Bar":"Kitchen"}{item.dispatchRevision!=null?` · Batch ${item.dispatchRevision}`:""}</small>
                               {item.modifiers?.map(m=><small key={m.optionId}>{m.group}: {m.label}{m.price>0?" + "+currency.format(m.price):""}</small>)}
                               <small>
                                 {currency.format(item.hargaJual)} × {item.qty}

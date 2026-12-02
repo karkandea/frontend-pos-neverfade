@@ -3,6 +3,8 @@ export type ModifierGroup = {id: string; name: string; min: number; max: number;
 export type ModifierCatalog = {version: string; groups: ModifierGroup[]};
 export type ModifierSnapshot = {optionId: string; group: string; label: string; price: number};
 
+export type KitchenStation = "kitchen" | "bar";
+
 export type KitchenStatus =
   | "draft"
   | "queued"
@@ -29,6 +31,8 @@ export type RestaurantTable = {
 };
 
 export type RestaurantOrderItem = {
+  kitchenStation?: KitchenStation;
+  dispatchRevision?: number | null;
   modifiers?: ModifierSnapshot[];
   id: string;
   productId: string;
