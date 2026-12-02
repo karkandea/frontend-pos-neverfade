@@ -18,6 +18,9 @@ export type RestaurantTable = {
   openOrderNumber: string | null;
   openOrderSubtotal: number;
   kitchenPendingItems: number;
+  kitchenReadyItems?: number;
+  guestCount?: number | null;
+  openedAt?: string | null;
 };
 
 export type RestaurantOrderItem = {
@@ -37,6 +40,8 @@ export type RestaurantOrderItem = {
 };
 
 export type RestaurantOrder = {
+  guestCount?: number | null;
+  version?: number;
   id: string;
   orderNumber: string;
   tableId: string;
@@ -73,4 +78,5 @@ export type RestaurantProduct = {
   kategori: string;
   hargaJual: number;
   stok: number;
+  tracksStock?: boolean;
 };

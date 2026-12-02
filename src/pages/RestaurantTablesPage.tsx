@@ -26,7 +26,7 @@ const currency = new Intl.NumberFormat("id-ID", {
 });
 
 const kitchenLabel = {
-  draft: "Draft",
+  draft: "Belum dikirim",
   queued: "Antre",
   preparing: "Dimasak",
   ready: "Siap",
@@ -53,6 +53,7 @@ export default function RestaurantTablesPage() {
 
   const [search, setSearch] = useState("");
   const [tableView, setTableView] = useState<"list" | "map">("list");
+  const [guestCount, setGuestCount] = useState("1");
   const [noteDraft, setNoteDraft] = useState("");
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
@@ -193,7 +194,7 @@ export default function RestaurantTablesPage() {
   }
 
   async function openOrder() {
-    if (!selectedTable || actionBusy) return;
+    if (!selectedTable || actionBusy || !Number.isInteger(Number(guestCount)) || Number(guestCount) < 1 || Number(guestCount) > selectedTable.capacity) return;
 
     setActionBusy(true);
     setActionError("");
@@ -202,7 +203,7 @@ export default function RestaurantTablesPage() {
     try {
       const { data } = await api.post<RestaurantOrder>(
         "/api/restaurant/orders",
-        { tableId: selectedTable.id }
+        { tableId: selectedTable.id, guestCount: Number(guestCount) }
       );
 
       await refreshAfterOrder(data);
@@ -211,6 +212,20 @@ export default function RestaurantTablesPage() {
       setActionError(getApiError(requestError).message);
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  function versionConfig(current: RestaurantOrder) {
+    return current.version === undefined ? {} : { headers: { "X-Order-Version": String(current.version) } };
+  }
+
+  async function handleOrderError(error: unknown, current: RestaurantOrder) {
+    const problem = getApiError(error);
+    if (problem.code === "RESTAURANT_ORDER_STALE") {
+      await loadOrder(current.id);
+      setActionError("Pesanan berubah di perangkat lain. Data terbaru dimuat; periksa sebelum mengulangi.");
+    } else {
+      setActionError(problem.message);
     }
   }
 
@@ -228,13 +243,13 @@ export default function RestaurantTablesPage() {
           productId: product.id,
           qty: 1,
           note: noteDraft.trim(),
-        }
+        }, versionConfig(order)
       );
 
       setNoteDraft("");
       await refreshAfterOrder(data);
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      await handleOrderError(requestError, order);
     } finally {
       setActionBusy(false);
     }
@@ -259,12 +274,12 @@ export default function RestaurantTablesPage() {
     try {
       const { data } = await api.put<RestaurantOrder>(
         `/api/restaurant/orders/${order.id}/items/${item.id}`,
-        { qty, note: note.trim() }
+        { qty, note: note.trim() }, versionConfig(order)
       );
 
       await refreshAfterOrder(data);
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      await handleOrderError(requestError, order);
     } finally {
       setActionBusy(false);
     }
@@ -279,12 +294,12 @@ export default function RestaurantTablesPage() {
 
     try {
       const { data } = await api.delete<RestaurantOrder>(
-        `/api/restaurant/orders/${order.id}/items/${item.id}`
+        `/api/restaurant/orders/${order.id}/items/${item.id}`, versionConfig(order)
       );
 
       await refreshAfterOrder(data);
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      await handleOrderError(requestError, order);
     } finally {
       setActionBusy(false);
     }
@@ -299,13 +314,13 @@ export default function RestaurantTablesPage() {
 
     try {
       const { data } = await api.post<RestaurantOrder>(
-        `/api/restaurant/orders/${order.id}/send-to-kitchen`
+        `/api/restaurant/orders/${order.id}/send-to-kitchen`, undefined, versionConfig(order)
       );
 
       await refreshAfterOrder(data);
       setSuccess("Item draft sudah dikirim ke dapur.");
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      await handleOrderError(requestError, order);
     } finally {
       setActionBusy(false);
     }
@@ -335,14 +350,14 @@ export default function RestaurantTablesPage() {
     try {
       await api.post(
         `/api/restaurant/orders/${order.id}/cancel`,
-        { reason }
+        { reason }, versionConfig(order)
       );
 
       setOrder(null);
       await refreshAfterOrder(null);
       setSuccess("Pesanan dibatalkan dan meja kembali tersedia.");
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      await handleOrderError(requestError, order);
     } finally {
       setActionBusy(false);
     }
@@ -642,6 +657,9 @@ export default function RestaurantTablesPage() {
                       {table.status === "occupied" ? (
                         <>
                           <small>{table.openOrderNumber}</small>
+                          {table.guestCount != null && <small>{table.guestCount} tamu</small>}
+                          {!!table.kitchenReadyItems && <small>{table.kitchenReadyItems} item siap disajikan</small>}
+                          {table.openedAt && <small>Buka {new Date(table.openedAt).toLocaleTimeString("id-ID", {hour:"2-digit",minute:"2-digit"})}</small>}
                           <strong>{currency.format(table.openOrderSubtotal)}</strong>
                           {table.kitchenPendingItems > 0 ? (
                             <small>
@@ -701,10 +719,14 @@ export default function RestaurantTablesPage() {
                   <p>
                     Kapasitas {selectedTable.capacity}. Belum ada pesanan aktif.
                   </p>
+                  <label>Jumlah tamu
+                    <input type="number" min={1} max={selectedTable.capacity} step={1} value={guestCount}
+                      onChange={e => setGuestCount(e.target.value)} disabled={actionBusy}/>
+                  </label>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!selectedTable.active || actionBusy}
+                    disabled={!selectedTable.active || actionBusy || !Number.isInteger(Number(guestCount)) || Number(guestCount) < 1 || Number(guestCount) > selectedTable.capacity}
                     onClick={() => void openOrder()}
                   >
                     {actionBusy ? "Membuka..." : "Buka Pesanan"}
@@ -719,7 +741,7 @@ export default function RestaurantTablesPage() {
                       </span>
                       <h2>{order.tableName}</h2>
                       <p>
-                        {activeItems.length} baris item ·{" "}
+                        {order.guestCount != null && `${order.guestCount} tamu · `}{activeItems.length} baris item ·{" "}
                         {currency.format(order.subtotal)}
                       </p>
                     </div>
@@ -767,7 +789,7 @@ export default function RestaurantTablesPage() {
                         disabled={!hasDraft || actionBusy}
                         onClick={() => void sendToKitchen()}
                       >
-                        Kirim Draft ke Dapur
+                        Kirim {activeItems.filter(item => item.kitchenStatus === "draft").length} item baru ke dapur
                       </button>
                     </div>
 
@@ -903,7 +925,7 @@ export default function RestaurantTablesPage() {
                           <div>
                             <strong>{currency.format(product.hargaJual)}</strong>
                             <small>
-                              {product.stok > 0
+                              {product.tracksStock === false ? "Tanpa pelacakan stok" : product.stok > 0
                                 ? `Stok ${product.stok}`
                                 : "Habis"}
                             </small>
@@ -911,7 +933,7 @@ export default function RestaurantTablesPage() {
                           <button
                             type="button"
                             className="btn btn-secondary"
-                            disabled={product.stok <= 0 || actionBusy}
+                            disabled={product.tracksStock !== false && product.stok <= 0 || actionBusy}
                             onClick={() => void addProduct(product)}
                           >
                             Tambah
