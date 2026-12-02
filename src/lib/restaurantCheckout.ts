@@ -6,6 +6,8 @@ const LAUNDRY_CHECKOUT_KEY =
 
 export type RestaurantCheckoutContext = {
   orderId: string;
+  orderVersion?: number;
+  outletId?: string;
   orderNumber: string;
   tableName: string;
   transactionId: string | null;
@@ -48,7 +50,8 @@ export function saveRestaurantCheckout(
 export function startRestaurantCheckout(
   orderId: string,
   orderNumber: string,
-  tableName: string
+  tableName: string,
+  outletId?: string
 ) {
   localStorage.removeItem(LAUNDRY_CHECKOUT_KEY);
 
@@ -56,6 +59,7 @@ export function startRestaurantCheckout(
     orderId,
     orderNumber,
     tableName,
+    outletId,
     transactionId: null,
     paymentMethod: null,
   });

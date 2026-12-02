@@ -21,6 +21,7 @@ import {
   getRestaurantCheckout,
   markRestaurantCheckoutTransaction,
   resetRestaurantCheckoutTransaction,
+  saveRestaurantCheckout,
   type RestaurantCheckoutContext,
 } from "../lib/restaurantCheckout";
 import {
@@ -50,6 +51,7 @@ type PriceOverrideDraft = { unitPrice: number; reason: string; internalNote?: st
 
 type CartItem = {
   lineKey: string;
+  restaurantOrderItemId?: string;
   id: string;
   parentProductId?: string;
   productVariantId?: string;
@@ -506,10 +508,22 @@ export default function TransactionPage() {
       );
 
       if (data.status !== "open") {
+        if (data.status === "closed" && data.transactionId) {
+          const linked = markRestaurantCheckoutTransaction(data.transactionId, "tunai");
+          setRestaurantCheckout(linked);
+          setRestaurantLinkError("Pesanan sudah dibayar. Jangan bayar ulang. Periksa transaksi " + data.transactionId + ".");
+          setCart([]);
+          return;
+        }
         clearRestaurantCheckout();
         setRestaurantCheckout(null);
         return;
       }
+      if (data.version === undefined) throw new Error("Versi pesanan belum tersedia.");
+      if (context.outletId && context.outletId !== getActiveOutletId())
+        throw new Error("Pilih outlet asal pesanan.");
+      setRestaurantCheckout(saveRestaurantCheckout({...context, orderVersion:data.version, outletId:getActiveOutletId()}));
+      setPaymentMethod("tunai");
 
       const activeItems = data.items.filter(
         (item) => item.kitchenStatus !== "cancelled"
@@ -527,13 +541,15 @@ export default function TransactionPage() {
         }
 
         return {
-          lineKey: crypto.randomUUID(),
+          lineKey: item.id,
+          restaurantOrderItemId: item.id,
           id: product.id,
-          nama: product.nama,
-          hargaJual: product.hargaJual,
+          nama: item.nama,
+          hargaJual: item.hargaJual,
           qty: item.qty,
-          subtotal: product.hargaJual * item.qty,
-          note: item.note,
+          subtotal: item.subtotal,
+          tracksStock: product.tracksStock,
+          note: [item.note,...(item.modifiers??[]).map(m=>m.group+": "+m.label)].filter(Boolean).join(" · "),
         };
       });
 
@@ -1416,6 +1432,11 @@ export default function TransactionPage() {
       return;
     }
 
+    if (restaurantCheckout && (paymentMethod !== "tunai" || restaurantCheckout.orderVersion === undefined ||
+        restaurantCheckout.outletId !== getActiveOutletId())) {
+      setRestaurantLinkError("Muat ulang pesanan pada outlet asal. Checkout restoran saat ini hanya tunai.");
+      return;
+    }
     const stockError = validateStock();
 
     if (stockError) {
@@ -1458,7 +1479,9 @@ export default function TransactionPage() {
     try {
       const payload = {
         customerId: customerId || null,
+        ...(restaurantCheckout ? { restaurantOrderId:restaurantCheckout.orderId, restaurantOrderVersion:restaurantCheckout.orderVersion, outletId:restaurantCheckout.outletId } : {}),
         items: cart.map((item) => ({
+          ...(restaurantCheckout ? { restaurantOrderItemId: item.restaurantOrderItemId } : {}),
           id: item.parentProductId ?? item.id,
           productVariantId: item.productVariantId ?? null,
           priceLevelId: item.manualPriceLevelId ?? null,
@@ -1862,7 +1885,7 @@ export default function TransactionPage() {
               subtotal={subtotal}
               total={total}
               paymentMethod={paymentMethod}
-              qrisEnabled={paymentCapabilities.qrisEnabled}
+              qrisEnabled={paymentCapabilities.qrisEnabled && !restaurantCheckout}
               qrisSandbox={paymentCapabilities.isSandbox}
               paid={paid}
               change={change}
@@ -1871,7 +1894,7 @@ export default function TransactionPage() {
               onDiscountChange={(value) => setDiscount(clampPercent(value))}
               onTaxChange={(value) => setTax(clampPercent(value))}
               onPaymentMethodChange={(value) => {
-                if (value === "qris" && cart.some((item) => item.priceOverride)) {
+                if (value === "qris" && (restaurantCheckout || cart.some((item) => item.priceOverride))) {
                   window.alert("Harga khusus saat ini hanya tersedia untuk pembayaran tunai. Hapus harga khusus sebelum memilih QRIS.");
                   return;
                 }

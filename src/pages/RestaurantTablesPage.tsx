@@ -9,12 +9,15 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import AppShell from "../components/layout/AppShell";
+import ModifierPanel from "../components/restaurant/ModifierPanel";
 import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { getApiError } from "../lib/apiError";
 import { startRestaurantCheckout } from "../lib/restaurantCheckout";
 import { useAuthStore } from "../stores/auth";
 import type {
+  ModifierCatalog,
+  ModifierGroup,
   RestaurantOrder,
   RestaurantOrderItem,
   RestaurantProduct,
@@ -76,6 +79,10 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const [tableView, setTableView] = useState<"list" | "map">("list");
   const [guestCount, setGuestCount] = useState("1");
   const [noteDraft, setNoteDraft] = useState("");
+  const [modifierTarget,setModifierTarget] = useState<{product:RestaurantProduct; catalog:ModifierCatalog; editing:boolean; orderId?:string} | null>(null);
+  const [manageProduct,setManageProduct] = useState("");
+  const modifierLock = useRef(false);
+
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const [showTableForm, setShowTableForm] = useState(false);
@@ -281,30 +288,57 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     }
   }
 
-  async function addProduct(product: RestaurantProduct) {
-    if (!order || actionBusy) return;
+  async function addProduct(product: RestaurantProduct, catalog?:ModifierCatalog, ids:string[] = []) {
+    if (!order || actionBusy || modifierLock.current) return;
+    modifierLock.current = true;
 
     setActionBusy(true);
     setActionError("");
     setSuccess("");
 
     try {
+      const current = catalog ?? (await api.get<ModifierCatalog>(`/api/restaurant/modifiers/${product.id}`)).data;
+      if (!catalog && current.groups.length) {
+        setModifierTarget({product,catalog:current,editing:false,orderId:order.id});
+        return;
+      }
       const { data } = await api.post<RestaurantOrder>(
         `/api/restaurant/orders/${order.id}/items`,
         {
           productId: product.id,
           qty: 1,
-          note: noteDraft.trim(),
+          note: noteDraft.trim(), modifierOptionIds:ids, modifierCatalogVersion:current.version,
         }, versionConfig(order)
       );
 
       setNoteDraft("");
+      setModifierTarget(null);
       await refreshAfterOrder(data);
     } catch (requestError: unknown) {
       await handleOrderError(requestError, order);
     } finally {
+      modifierLock.current = false;
       setActionBusy(false);
     }
+  }
+
+  async function editModifiers(product: RestaurantProduct) {
+    if (!isAdmin || actionBusy || modifierLock.current) return;
+    modifierLock.current = true; setActionBusy(true); setActionError("");
+    try {
+      const {data} = await api.get<ModifierCatalog>(`/api/restaurant/modifiers/${product.id}`);
+      setModifierTarget({product,catalog:data,editing:true});
+    } catch(e) { setActionError(getApiError(e).message); }
+    finally {modifierLock.current=false;setActionBusy(false);}
+  }
+  async function saveModifiers(groups:ModifierGroup[]) {
+    if (!modifierTarget?.editing || actionBusy || modifierLock.current) return;
+    modifierLock.current=true;setActionBusy(true);setActionError("");
+    try {
+      await api.put(`/api/restaurant/modifiers/${modifierTarget.product.id}`,{version:modifierTarget.catalog.version,groups});
+      setModifierTarget(null);setSuccess("Modifier menu disimpan.");
+    } catch(e) {setActionError(getApiError(e).message);}
+    finally {modifierLock.current=false;setActionBusy(false);}
   }
 
   async function updateDraftItem(
@@ -429,7 +463,8 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     startRestaurantCheckout(
       order.id,
       order.orderNumber,
-      order.tableName
+      order.tableName,
+      outletId
     );
 
     navigate(`/kasir?restaurantOrder=${order.id}`);
@@ -641,6 +676,13 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                 </div>
               </div>
 
+              {isAdmin && <details><summary>Atur modifier menu</summary>
+                <select aria-label="Pilih menu untuk modifier" value={manageProduct} onChange={e=>setManageProduct(e.target.value)}>
+                  <option value="">Pilih menu</option>{products.map(p=><option key={p.id} value={p.id}>{p.nama}</option>)}
+                </select>
+                <button type="button" className="btn btn-secondary" disabled={actionBusy || !manageProduct}
+                  onClick={()=>{const p=products.find(p=>p.id===manageProduct);if(p)void editModifiers(p);}}>Atur pilihan</button>
+              </details>}
               <section className="restaurant-open-order-state">
                 <h3>Takeaway</h3>
                 <button type="button" className="btn btn-primary" disabled={actionBusy || !outletId}
@@ -758,6 +800,12 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
             </aside>
 
             <main className="finance-panel restaurant-order-panel">
+              {modifierTarget && (modifierTarget.editing || modifierTarget.orderId===order?.id) && <ModifierPanel
+                key={modifierTarget.product.id+":"+modifierTarget.catalog.version+":"+String(modifierTarget.editing)}
+                product={modifierTarget.product} catalog={modifierTarget.catalog} editing={modifierTarget.editing} busy={actionBusy}
+                onClose={()=>setModifierTarget(null)} onSelect={ids=>void addProduct(modifierTarget.product,modifierTarget.catalog,ids)}
+                onSave={groups=>void saveModifiers(groups)}/>}
+
               {!selectedTable && !takeawayMode ? (
                 <div className="finance-empty">
                   <strong>Pilih meja</strong>
@@ -872,6 +920,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                           >
                             <div className="restaurant-order-item-main">
                               <strong>{item.nama}</strong>
+                              {item.modifiers?.map(m=><small key={m.optionId}>{m.group}: {m.label}{m.price>0?" + "+currency.format(m.price):""}</small>)}
                               <small>
                                 {currency.format(item.hargaJual)} × {item.qty}
                               </small>

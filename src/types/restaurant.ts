@@ -1,3 +1,8 @@
+export type ModifierOption = {id: string; label: string; price: number};
+export type ModifierGroup = {id: string; name: string; min: number; max: number; options: ModifierOption[]};
+export type ModifierCatalog = {version: string; groups: ModifierGroup[]};
+export type ModifierSnapshot = {optionId: string; group: string; label: string; price: number};
+
 export type KitchenStatus =
   | "draft"
   | "queued"
@@ -24,6 +29,7 @@ export type RestaurantTable = {
 };
 
 export type RestaurantOrderItem = {
+  modifiers?: ModifierSnapshot[];
   id: string;
   productId: string;
   nama: string;
@@ -59,7 +65,7 @@ export type RestaurantOrder = {
   items: RestaurantOrderItem[];
 };
 
-export type KitchenQueueItem = Omit<RestaurantOrderItem, "hargaJual" | "subtotal">;
+export type KitchenQueueItem = Omit<RestaurantOrderItem, "hargaJual" | "subtotal" | "modifiers"> & { modifiers?: (string | ModifierSnapshot)[] };
 
 export type KitchenQueueOrder = {
   orderId: string;

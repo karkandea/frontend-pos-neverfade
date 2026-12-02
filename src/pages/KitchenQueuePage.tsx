@@ -247,6 +247,7 @@ export default function KitchenQueuePage() {
                             </span>
                           </div>
 
+                          {item.modifiers?.map((m,i)=><p key={i}>{typeof m==="string"?m:m.group+": "+m.label}</p>)}
                           {item.note ? (
                             <p>Catatan: {item.note}</p>
                           ) : (
