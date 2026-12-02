@@ -3,12 +3,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 
 import AppShell from "../components/layout/AppShell";
 import api from "../lib/api";
+import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { getApiError } from "../lib/apiError";
 import { startRestaurantCheckout } from "../lib/restaurantCheckout";
 import { useAuthStore } from "../stores/auth";
@@ -35,11 +37,30 @@ const kitchenLabel = {
 };
 
 export default function RestaurantTablesPage() {
+  const userId = useAuthStore(state => state.user?.id ?? "");
+  const [outletId, setOutletId] = useState(getActiveOutletId);
+  useEffect(() => {
+    const changed = () => setOutletId(getActiveOutletId());
+    window.addEventListener(OUTLET_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(OUTLET_CHANGED_EVENT, changed);
+  }, []);
+  return <RestaurantOutletView key={userId + ":" + outletId} outletId={outletId}/>;
+}
+
+function RestaurantOutletView({outletId}: {outletId: string}) {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const isAdmin = user?.role === "owner" || user?.role === "admin";
 
   const [tables, setTables] = useState<RestaurantTable[]>([]);
+  const [takeaways, setTakeaways] = useState<RestaurantOrder[]>([]);
+  const [takeawayId, setTakeawayId] = useState<string | null>(null);
+  const [takeawayMode, setTakeawayMode] = useState(false);
+  const orderLoad = useRef(0);
+  const openingTakeaway = useRef(false);
+  const pendingKey = "nfpos:takeaway:" + (user?.id ?? "") + ":" + outletId;
+  const [pendingRequest, setPendingRequest] = useState(() => sessionStorage.getItem(pendingKey) ?? "");
+
   const [products, setProducts] = useState<RestaurantProduct[]>([]);
   const [selectedTableId, setSelectedTableId] = useState("");
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
@@ -100,11 +121,14 @@ export default function RestaurantTablesPage() {
     setError("");
 
     try {
-      const [tableResponse, productResponse] = await Promise.all([
+      const [tableResponse, productResponse, openResponse] = await Promise.all([
         api.get<RestaurantTable[]>("/api/restaurant/tables", { signal }),
         api.get<RestaurantProduct[]>("/api/products", { signal }),
+        api.get<RestaurantOrder[]>("/api/restaurant/orders/open", { signal }),
       ]);
 
+      if (signal?.aborted) return;
+      setTakeaways(openResponse.data.filter(o => o.orderType === "takeaway"));
       setTables(tableResponse.data);
       setProducts(productResponse.data);
 
@@ -134,32 +158,36 @@ export default function RestaurantTablesPage() {
   }, []);
 
   const loadOrder = useCallback(async (orderId: string | null) => {
+    const generation = ++orderLoad.current;
     if (!orderId) {
+      setOrderLoading(false);
       setOrder(null);
       setDraftNotes({});
       return;
     }
 
+    setOrder(null);
     setOrderLoading(true);
     setActionError("");
 
     try {
       const { data } = await api.get<RestaurantOrder>(
-        `/api/restaurant/orders/${orderId}`
+        `/api/restaurant/orders/${orderId}`, {headers: outletId ? {"X-Outlet-Id": outletId} : {}}
       );
 
-      setOrder(data);
+      if (generation !== orderLoad.current) return;
+      setOrder(data.status === "open" ? data : null);
       setDraftNotes(
         Object.fromEntries(
           data.items.map((item) => [item.id, item.note])
         )
       );
     } catch (requestError: unknown) {
-      setActionError(getApiError(requestError).message);
+      if (generation === orderLoad.current) setActionError(getApiError(requestError).message);
     } finally {
-      setOrderLoading(false);
+      if (generation === orderLoad.current) setOrderLoading(false);
     }
-  }, []);
+  }, [outletId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -172,8 +200,8 @@ export default function RestaurantTablesPage() {
   useEffect(() => {
     // Selected-table changes intentionally trigger async order loading.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadOrder(selectedTable?.openOrderId ?? null);
-  }, [selectedTable?.openOrderId, loadOrder]);
+    void loadOrder(takeawayMode ? takeawayId : selectedTable?.openOrderId ?? null);
+  }, [selectedTable?.openOrderId, takeawayMode, takeawayId, loadOrder]);
 
   async function refreshAfterOrder(nextOrder?: RestaurantOrder | null) {
     if (nextOrder !== undefined) {
@@ -187,10 +215,31 @@ export default function RestaurantTablesPage() {
       }
     }
 
-    const { data } = await api.get<RestaurantTable[]>(
-      "/api/restaurant/tables"
-    );
-    setTables(data);
+    const [tableResponse, openResponse] = await Promise.all([
+      api.get<RestaurantTable[]>("/api/restaurant/tables"),
+      api.get<RestaurantOrder[]>("/api/restaurant/orders/open"),
+    ]);
+    setTables(tableResponse.data);
+    setTakeaways(openResponse.data.filter(o => o.orderType === "takeaway"));
+  }
+
+  async function openTakeaway() {
+    if (openingTakeaway.current || actionBusy || !outletId || !user?.id) return;
+    const requestId = pendingRequest || crypto.randomUUID();
+    openingTakeaway.current = true;
+    setActionBusy(true); setActionError(""); setSuccess("");
+    try {
+      sessionStorage.setItem(pendingKey, requestId);
+      setPendingRequest(requestId);
+      const {data} = await api.post<RestaurantOrder>("/api/restaurant/orders",
+        {orderType:"takeaway", requestId}, {headers:{"X-Outlet-Id":outletId}});
+      sessionStorage.removeItem(pendingKey); setPendingRequest("");
+      setTakeawayMode(true); setTakeawayId(data.status === "open" ? data.id : null);
+      await refreshAfterOrder(data.status === "open" ? data : null);
+      setSuccess(data.status === "open" ? `Pesanan bungkus ${data.orderNumber} dibuka.` : "Permintaan sebelumnya sudah selesai.");
+    } catch(e) {
+      setActionError(getApiError(e).message + " Ulangi referensi yang sama untuk mencegah pesanan ganda.");
+    } finally { openingTakeaway.current = false; setActionBusy(false); }
   }
 
   async function openOrder() {
@@ -216,7 +265,10 @@ export default function RestaurantTablesPage() {
   }
 
   function versionConfig(current: RestaurantOrder) {
-    return current.version === undefined ? {} : { headers: { "X-Order-Version": String(current.version) } };
+    const headers: Record<string, string> = {};
+    if (outletId) headers["X-Outlet-Id"] = outletId;
+    if (current.version !== undefined) headers["X-Order-Version"] = String(current.version);
+    return {headers};
   }
 
   async function handleOrderError(error: unknown, current: RestaurantOrder) {
@@ -354,8 +406,9 @@ export default function RestaurantTablesPage() {
       );
 
       setOrder(null);
+      if (takeawayMode) setTakeawayId(null);
       await refreshAfterOrder(null);
-      setSuccess("Pesanan dibatalkan dan meja kembali tersedia.");
+      setSuccess(takeawayMode ? "Pesanan bungkus dibatalkan." : "Pesanan dibatalkan dan meja kembali tersedia.");
     } catch (requestError: unknown) {
       await handleOrderError(requestError, order);
     } finally {
@@ -588,6 +641,16 @@ export default function RestaurantTablesPage() {
                 </div>
               </div>
 
+              <section className="restaurant-open-order-state">
+                <h3>Takeaway</h3>
+                <button type="button" className="btn btn-primary" disabled={actionBusy || !outletId}
+                  onClick={() => void openTakeaway()}>{pendingRequest ? "Pulihkan pesanan bungkus" : "Pesanan bungkus baru"}</button>
+                {takeaways.map(t => <button type="button" className="btn btn-secondary" key={t.id}
+                  disabled={actionBusy} aria-pressed={takeawayMode && takeawayId === t.id}
+                  onClick={() => {if (takeawayMode && takeawayId === t.id) return; ++orderLoad.current; setOrder(null); setTakeawayMode(true);setTakeawayId(t.id);}}>
+                  {t.orderNumber} · {currency.format(t.subtotal)}
+                </button>)}
+              </section>
               <div className="restaurant-table-view-switch" role="group" aria-label="Tampilan meja">
                 <button type="button" className={tableView === "list" ? "active" : ""}
                   aria-pressed={tableView === "list"} onClick={() => setTableView("list")}>Daftar</button>
@@ -615,7 +678,7 @@ export default function RestaurantTablesPage() {
               ) : tableView === "map" ? (
                 <div className="restaurant-table-map" role="group" aria-label="Denah meja ringkas">
                   {tables.map((table) => (
-                    <button key={table.id} type="button" onClick={() => setSelectedTableId(table.id)}
+                    <button key={table.id} type="button" disabled={actionBusy} onClick={() => { if (!takeawayMode && selectedTableId === table.id) return; ++orderLoad.current; setOrder(null); setTakeawayMode(false); setSelectedTableId(table.id); }}
                       className={`restaurant-map-slot ${table.status}${selectedTableId === table.id ? " selected" : ""}`}
                       aria-label={`${table.code}, ${table.name}, ${table.status === "occupied" ? "terisi" : "kosong"}`}
                       aria-pressed={selectedTableId === table.id}>
@@ -636,7 +699,7 @@ export default function RestaurantTablesPage() {
                           ? "restaurant-table-card selected"
                           : "restaurant-table-card"
                       }
-                      onClick={() => setSelectedTableId(table.id)}
+                      disabled={actionBusy} onClick={() => { if (!takeawayMode && selectedTableId === table.id) return; ++orderLoad.current; setOrder(null); setTakeawayMode(false); setSelectedTableId(table.id); }}
                     >
                       <span className="restaurant-table-card-top">
                         <strong>{table.code}</strong>
@@ -695,7 +758,7 @@ export default function RestaurantTablesPage() {
             </aside>
 
             <main className="finance-panel restaurant-order-panel">
-              {!selectedTable ? (
+              {!selectedTable && !takeawayMode ? (
                 <div className="finance-empty">
                   <strong>Pilih meja</strong>
                   <p>Pilih meja untuk melihat atau membuka pesanan.</p>
@@ -704,7 +767,9 @@ export default function RestaurantTablesPage() {
                 <div className="finance-state" role="status">
                   Memuat pesanan...
                 </div>
-              ) : !order ? (
+              ) : !order && takeawayMode ? (
+                <div className="finance-empty"><strong>Pesanan bungkus</strong><p>Pilih pesanan aktif atau buat pesanan baru.</p></div>
+              ) : !order && selectedTable ? (
                 <div className="restaurant-open-order-state">
                   <span
                     className={
@@ -732,7 +797,7 @@ export default function RestaurantTablesPage() {
                     {actionBusy ? "Membuka..." : "Buka Pesanan"}
                   </button>
                 </div>
-              ) : (
+              ) : order ? (
                 <>
                   <div className="restaurant-order-header">
                     <div>
@@ -943,7 +1008,7 @@ export default function RestaurantTablesPage() {
                     </div>
                   </section>
                 </>
-              )}
+              ) : null}
             </main>
           </div>
         ) : null}

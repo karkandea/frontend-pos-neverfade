@@ -44,7 +44,8 @@ export type RestaurantOrder = {
   version?: number;
   id: string;
   orderNumber: string;
-  tableId: string;
+  tableId: string | null;
+  orderType?: "dine_in" | "takeaway";
   tableCode: string;
   tableName: string;
   status: "open" | "closed" | "cancelled";
@@ -63,7 +64,8 @@ export type KitchenQueueItem = Omit<RestaurantOrderItem, "hargaJual" | "subtotal
 export type KitchenQueueOrder = {
   orderId: string;
   orderNumber: string;
-  tableId: string;
+  tableId: string | null;
+  orderType?: "dine_in" | "takeaway";
   tableCode: string;
   tableName: string;
   openedAt: string;

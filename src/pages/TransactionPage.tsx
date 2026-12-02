@@ -1718,7 +1718,7 @@ export default function TransactionPage() {
           <div className="restaurant-checkout-banner" role="status">
             <div>
               <strong>
-                Pesanan meja · {restaurantCheckout.tableName}
+                Pesanan restoran · {restaurantCheckout.tableName}
               </strong>
               <span>
                 {restaurantCheckout.orderNumber} · Item dan qty dikunci dari halaman Meja.
