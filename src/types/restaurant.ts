@@ -31,6 +31,10 @@ export type RestaurantTable = {
 };
 
 export type RestaurantOrderItem = {
+  voidReason?: string | null;
+  voidPreviousStatus?: KitchenStatus | null;
+  voidedAt?: string | null;
+  voidAcknowledgedAt?: string | null;
   kitchenStation?: KitchenStation;
   dispatchRevision?: number | null;
   modifiers?: ModifierSnapshot[];

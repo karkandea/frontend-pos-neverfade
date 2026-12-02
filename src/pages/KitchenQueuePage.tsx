@@ -62,7 +62,9 @@ export default function KitchenQueuePage() {
 }
 
 function KitchenOutletView({outletId}:{outletId:string}) {
-  const isKitchenOperator = useAuthStore((state) => state.user?.role === "dapur");
+  const role = useAuthStore(state=>state.user?.role);
+  const isKitchenOperator = role === "dapur";
+  const canAcknowledge = isKitchenOperator || role === "owner" || role === "admin";
   const kitchenEndpoint = isKitchenOperator ? "/api/restaurant/kitchen/operator" : "/api/restaurant/kitchen";
   const [orders, setOrders] = useState<KitchenQueueOrder[]>([]);
   const [station,setStation] = useState<"all" | KitchenStation>("all");
@@ -75,7 +77,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
   const [busyItemId, setBusyItemId] = useState("");
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<
-    "all" | "queued" | "preparing" | "ready"
+    "all" | "queued" | "preparing" | "ready" | "cancelled"
   >("all");
 
   const loadQueue = useCallback(async (silent = false, force = false) => {
@@ -121,6 +123,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
 
     return {
       all: items.length,
+      cancelled: items.filter(item=>item.kitchenStatus==="cancelled").length,
       queued: items.filter((item) => item.kitchenStatus === "queued").length,
       preparing: items.filter(
         (item) => item.kitchenStatus === "preparing"
@@ -133,19 +136,20 @@ function KitchenOutletView({outletId}:{outletId:string}) {
     return stationOrders.flatMap(order=>{
       const batches = new Map<string,KitchenQueueItem[]>();
       for(const item of order.items){
-        if(filter!=="all" && item.kitchenStatus!==filter)continue;
+        if(filter!=="all" && item.kitchenStatus!==filter && item.kitchenStatus!=="cancelled")continue;
         const key=(item.kitchenStation??"kitchen")+":"+(item.dispatchRevision??"legacy");
         const batch=batches.get(key)??[];
         batch.push(item);batches.set(key,batch);
       }
-      return Array.from(batches,([batchKey,items])=>({...order,batchKey,items}));
-    }).sort((a,b)=>Date.parse(a.items[0].queuedAt??a.openedAt)-Date.parse(b.items[0].queuedAt??b.openedAt));
+      return Array.from(batches,([batchKey,items])=>({...order,batchKey,items:items.sort((a,b)=>Number(b.kitchenStatus==="cancelled")-Number(a.kitchenStatus==="cancelled"))}));
+    }).sort((a,b)=>Number(b.items.some(i=>i.kitchenStatus==="cancelled"))-Number(a.items.some(i=>i.kitchenStatus==="cancelled")) || Date.parse(a.items[0].queuedAt??a.openedAt)-Date.parse(b.items[0].queuedAt??b.openedAt));
   }, [stationOrders, filter]);
 
   async function advance(item: KitchenQueueItem) {
     const action = nextAction[item.kitchenStatus];
 
-    if (!action || busyItemId || mutation.current) return;
+    const ack = item.kitchenStatus==="cancelled" && canAcknowledge;
+    if ((!action && !ack) || busyItemId || mutation.current) return;
     mutation.current=true;
     ++loadSequence.current;
 
@@ -154,8 +158,8 @@ function KitchenOutletView({outletId}:{outletId:string}) {
 
     try {
       await api.post(
-        `${kitchenEndpoint}/items/${item.id}/status`,
-        { status: action.status }, {headers:outletId?{"X-Outlet-Id":outletId}:{}}
+        `${kitchenEndpoint}/items/${item.id}/${ack?"acknowledge-void":"status"}`,
+        ack?{}:{ status: action?.status }, {headers:outletId?{"X-Outlet-Id":outletId}:{}}
       );
 
       await loadQueue(true,true);
@@ -206,6 +210,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
               ["queued", "Antre"],
               ["preparing", "Dimasak"],
               ["ready", "Siap"],
+              ["cancelled", "Void"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -278,6 +283,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
                             </span>
                           </div>
 
+                          {item.kitchenStatus==="cancelled" && <p role="status"><strong>STOP · Item dibatalkan</strong><br/>{item.voidReason}<br/>Status sebelumnya: {item.voidPreviousStatus?statusLabel[item.voidPreviousStatus]:"Tidak diketahui"}</p>}
                           {item.modifiers?.map((m,i)=><p key={i}>{typeof m==="string"?m:m.group+": "+m.label}</p>)}
                           {item.note ? (
                             <p>Catatan: {item.note}</p>
@@ -295,7 +301,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
                           ) : null}
                         </div>
 
-                        {action ? (
+                        {action || (canAcknowledge && item.kitchenStatus==="cancelled") ? (
                           <button
                             type="button"
                             className="btn btn-primary"
@@ -304,7 +310,7 @@ function KitchenOutletView({outletId}:{outletId:string}) {
                           >
                             {busyItemId === item.id
                               ? "Memproses..."
-                              : action.label}
+                              : item.kitchenStatus==="cancelled"?"Konfirmasi pembatalan":action?.label}
                           </button>
                         ) : null}
                       </div>

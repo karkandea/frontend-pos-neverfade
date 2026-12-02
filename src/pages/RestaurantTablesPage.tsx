@@ -88,6 +88,9 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const modifierLock = useRef(false);
 
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
+  const [voidTarget,setVoidTarget] = useState<{orderId:string; itemId:string; version:number; reason:string} | null>(null);
+  const voidLock = useRef(false);
+
 
   const [showTableForm, setShowTableForm] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
@@ -436,6 +439,20 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     } finally {
       setActionBusy(false);
     }
+  }
+
+  async function voidItem() {
+    if(!order || !isAdmin || !voidTarget || voidTarget.orderId!==order.id ||
+       voidTarget.version!==order.version || actionBusy || voidLock.current || voidTarget.reason.trim().length<3) return;
+    voidLock.current=true;setActionBusy(true);setActionError("");setSuccess("");
+    try {
+      const {data}=await api.post<RestaurantOrder>(
+        `/api/restaurant/orders/${order.id}/items/${voidTarget.itemId}/void`,
+        {reason:voidTarget.reason.trim(),expectedVersion:voidTarget.version},versionConfig(order));
+      setVoidTarget(null);await refreshAfterOrder(data);
+      setSuccess("Item dibatalkan. Dapur akan menerima pemberitahuan.");
+    } catch(e){await handleOrderError(e,order);}
+    finally{voidLock.current=false;setActionBusy(false);}
   }
 
   async function cancelOrder() {
@@ -1003,6 +1020,18 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                               </span>
 
                               <strong>{currency.format(item.subtotal)}</strong>
+                              {isAdmin && order.version!==undefined && ["queued","preparing","ready"].includes(item.kitchenStatus) &&
+                                <button type="button" className="btn btn-secondary" disabled={actionBusy}
+                                  onClick={()=>setVoidTarget({orderId:order.id,itemId:item.id,version:order.version!,reason:""})}>Void item</button>}
+                              {voidTarget?.orderId===order.id && voidTarget.itemId===item.id && <fieldset disabled={actionBusy}>
+                                <legend>Konfirmasi void {item.nama}</legend>
+                                <p>Seluruh jumlah pada baris ini dibatalkan. Item tetap tercatat, tidak ditagihkan, dan dapur menerima pemberitahuan. Barang yang terlanjur dibuat perlu ditangani terpisah.</p>
+                                <label>Alasan<textarea value={voidTarget.reason} maxLength={500}
+                                  onChange={e=>setVoidTarget(old=>old?{...old,reason:e.target.value}:null)}/></label>
+                                {voidTarget.version!==order.version && <p role="alert">Pesanan berubah. Tutup dan buka ulang konfirmasi.</p>}
+                                <button type="button" className="btn btn-primary" disabled={voidTarget.reason.trim().length<3 || voidTarget.version!==order.version} onClick={()=>void voidItem()}>Konfirmasi void</button>
+                                <button type="button" className="btn btn-secondary" onClick={()=>setVoidTarget(null)}>Kembali</button>
+                              </fieldset>}
 
                               {item.kitchenStatus === "draft" ? (
                                 <div className="restaurant-qty-actions">
@@ -1044,6 +1073,15 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                     )}
                   </section>
 
+                  {!!order.items.filter(i=>i.kitchenStatus==="cancelled").length && <details>
+                    <summary>Riwayat item dibatalkan</summary>
+                    {order.items.filter(i=>i.kitchenStatus==="cancelled").map(i=><div key={i.id} className="restaurant-order-item">
+                      <div><strong>{i.qty}× {i.nama}</strong><p>{i.voidReason??"Pembatalan lama"}</p>
+                        <small>{i.kitchenStation==="bar"?"Bar":"Kitchen"} · {i.voidAcknowledgedAt?"Dikonfirmasi":i.voidedAt?"Menunggu konfirmasi dapur":"Status lama"}</small>
+                      </div>
+                      <span className="restaurant-kitchen-status cancelled">Void</span>
+                    </div>)}
+                  </details>}
                   <section className="restaurant-product-picker">
                     <div className="finance-panel-heading">
                       <div>
