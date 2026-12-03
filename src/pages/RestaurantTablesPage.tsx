@@ -10,12 +10,14 @@ import { useNavigate } from "react-router-dom";
 
 import AppShell from "../components/layout/AppShell";
 import ModifierPanel from "../components/restaurant/ModifierPanel";
+import SplitBillPanel from "../components/restaurant/SplitBillPanel";
 import api from "../lib/api";
 import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 import { getApiError } from "../lib/apiError";
 import { startRestaurantCheckout } from "../lib/restaurantCheckout";
 import { useAuthStore } from "../stores/auth";
 import type {
+  SplitAllocation,
   KitchenStation,
   ModifierCatalog,
   ModifierGroup,
@@ -92,6 +94,10 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const voidLock = useRef(false);
   const [moveTarget,setMoveTarget] = useState<{orderId:string; sourceTableId:string; targetTableId:string; expectedVersion:number; requestId:string} | null>(null);
   const moveLock = useRef(false);
+  const [splitOrderId,setSplitOrderId]=useState<string|null>(null);
+  const splitLock=useRef(false);
+  const splitAttempt=useRef<{orderId:string;fingerprint:string;requestId:string;expectedVersion:number}|null>(null);
+
 
 
 
@@ -299,7 +305,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   }
 
   async function addProduct(product: RestaurantProduct, catalog?:ModifierCatalog, ids:string[] = []) {
-    if (!order || actionBusy || modifierLock.current) return;
+    if (!order || order.splitPlan || actionBusy || modifierLock.current) return;
     modifierLock.current = true;
 
     setActionBusy(true);
@@ -458,6 +464,39 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     finally{voidLock.current=false;setActionBusy(false);}
   }
 
+  async function saveSplit(checks:SplitAllocation[][]) {
+    if(!order || order.version==null || actionBusy || splitLock.current)return;
+    const fingerprint=JSON.stringify(checks);
+    const previous=splitAttempt.current;
+    const attempt=previous?.orderId===order.id && previous.fingerprint===fingerprint ? previous:
+      {orderId:order.id,fingerprint,requestId:crypto.randomUUID(),expectedVersion:order.version};
+    splitAttempt.current=attempt;splitLock.current=true;setActionBusy(true);setActionError("");
+    try {
+      const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${order.id}/split`,
+        {requestId:attempt.requestId,expectedVersion:attempt.expectedVersion,checks},versionConfig(order));
+      splitAttempt.current=null;await refreshAfterOrder(data);setSuccess("Pembagian tagihan tersimpan.");
+    } catch(e) {
+      const problem=getApiError(e);
+      if(problem.code==="RESTAURANT_ORDER_STALE" || problem.code==="RESTAURANT_SPLIT_ACTIVE" || problem.code==="RESTAURANT_SPLIT_REPLAY_CONFLICT") {
+        splitAttempt.current=null;
+        await loadOrder(order.id);
+        setActionError(problem.message);
+      } else await handleOrderError(e,order);
+    }
+    finally {splitLock.current=false;setActionBusy(false);}
+  }
+  async function resetSplit() {
+    if(!order?.splitPlan || order.version==null || actionBusy || splitLock.current || !isAdmin)return;
+    splitLock.current=true;setActionBusy(true);setActionError("");
+    try {
+      const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${order.id}/split/reset`,
+        {planId:order.splitPlan.id,expectedVersion:order.version},versionConfig(order));
+      splitAttempt.current=null;setSplitOrderId(null);await refreshAfterOrder(data);
+      setSuccess("Pembagian dibatalkan. Pesanan dapat diubah kembali.");
+    } catch(e){await handleOrderError(e,order);}
+    finally{splitLock.current=false;setActionBusy(false);}
+  }
+
   async function moveTable() {
     if (!order || !moveTarget || moveTarget.orderId!==order.id || !moveTarget.targetTableId || actionBusy || moveLock.current) return;
     moveLock.current=true;setActionBusy(true);setActionError("");setSuccess("");
@@ -495,7 +534,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   }
 
   async function cancelOrder() {
-    if (!order || !isAdmin || actionBusy) return;
+    if (!order || order.splitPlan || !isAdmin || actionBusy) return;
 
     const reason = window.prompt(
       `Alasan membatalkan ${order.orderNumber}?`
@@ -533,7 +572,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   }
 
   function payAtCashier() {
-    if (!order || activeItems.length === 0) return;
+    if (!order || order.splitPlan || activeItems.length === 0) return;
 
     if (hasDraft) {
       setActionError(
@@ -955,7 +994,11 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                       </p>
                     </div>
 
+                    {order.splitPlan && <p role="status">Pembagian tagihan tersimpan. Buka split bill untuk melihat rincian.</p>}
                     <div className="restaurant-order-actions">
+                      <button type="button" className="btn btn-secondary" disabled={actionBusy || (!order.splitPlan && (hasDraft || activeItems.reduce((sum,item)=>sum+item.qty,0)<2))}
+                        onClick={()=>setSplitOrderId(order.id)}>{order.splitPlan?"Lihat split bill":"Split bill"}</button>
+
                       {order.tableId && order.version!=null && <button type="button" className="btn btn-secondary" disabled={actionBusy}
                         onClick={()=>setMoveTarget({orderId:order.id,sourceTableId:order.tableId!,targetTableId:"",expectedVersion:order.version!,requestId:crypto.randomUUID()})}>
                         Pindah meja
@@ -965,7 +1008,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                         <button
                           type="button"
                           className="btn btn-secondary"
-                          disabled={actionBusy}
+                          disabled={actionBusy || !!order.splitPlan}
                           onClick={() => void cancelOrder()}
                         >
                           Batalkan Pesanan
@@ -977,6 +1020,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                         className="btn btn-primary"
                         disabled={
                           actionBusy ||
+                          !!order.splitPlan ||
                           activeItems.length === 0 ||
                           hasDraft
                         }
@@ -987,6 +1031,9 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                     </div>
                   </div>
 
+                  {splitOrderId===order.id && <SplitBillPanel
+                    key={order.id+":"+(order.splitPlan?.id??"draft")+":"+String(order.version)} order={order} busy={actionBusy} isAdmin={isAdmin}
+                    onSave={checks=>void saveSplit(checks)} onReset={()=>void resetSplit()} onClose={()=>setSplitOrderId(null)}/>}
                   {moveTarget?.orderId===order.id && <section className="finance-panel" style={{padding:16,marginBottom:12}}>
                     <h3>Pindah meja</h3>
                     <p>Meja asal: {order.tableName}. Semua item, harga, dan batch dapur tetap sama.</p>
@@ -1013,7 +1060,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={!hasDraft || actionBusy}
+                        disabled={!!order.splitPlan || !hasDraft || actionBusy}
                         onClick={() => void sendToKitchen()}
                       >
                         Kirim {activeItems.filter(item => item.kitchenStatus === "draft").length} item baru ke dapur
@@ -1183,7 +1230,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                           <button
                             type="button"
                             className="btn btn-secondary"
-                            disabled={product.tracksStock !== false && product.stok <= 0 || actionBusy}
+                            disabled={!!order.splitPlan || product.tracksStock !== false && product.stok <= 0 || actionBusy}
                             onClick={() => void addProduct(product)}
                           >
                             Tambah
