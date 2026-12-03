@@ -90,6 +90,9 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [voidTarget,setVoidTarget] = useState<{orderId:string; itemId:string; version:number; reason:string} | null>(null);
   const voidLock = useRef(false);
+  const [moveTarget,setMoveTarget] = useState<{orderId:string; sourceTableId:string; targetTableId:string; expectedVersion:number; requestId:string} | null>(null);
+  const moveLock = useRef(false);
+
 
 
   const [showTableForm, setShowTableForm] = useState(false);
@@ -453,6 +456,42 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
       setSuccess("Item dibatalkan. Dapur akan menerima pemberitahuan.");
     } catch(e){await handleOrderError(e,order);}
     finally{voidLock.current=false;setActionBusy(false);}
+  }
+
+  async function moveTable() {
+    if (!order || !moveTarget || moveTarget.orderId!==order.id || !moveTarget.targetTableId || actionBusy || moveLock.current) return;
+    moveLock.current=true;setActionBusy(true);setActionError("");setSuccess("");
+    try {
+      const {orderId,...payload}=moveTarget;
+      const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${orderId}/move-table`,
+        payload,versionConfig(order));
+      setMoveTarget(null);
+      if(data.status==="open" && data.tableId){
+        ++orderLoad.current;
+        setTakeawayMode(false);setSelectedTableId(data.tableId);
+        await refreshAfterOrder(data);
+        setSuccess(`Pesanan ${data.orderNumber} sekarang di ${data.tableName}.`);
+      } else {
+        await refreshAfterOrder(null);
+        setSuccess("Pesanan sudah tidak aktif. Daftar meja diperbarui.");
+      }
+    } catch(e){
+      const problem=getApiError(e);
+      setActionError(problem.message+" Periksa status sebelum mengulang.");
+      if(problem.code==="RESTAURANT_ORDER_STALE" || problem.code==="RESTAURANT_TABLE_MOVE_STALE" || problem.code==="RESTAURANT_TABLE_OCCUPIED"){
+        setMoveTarget(null);
+        try {
+          const {data}=await api.get<RestaurantOrder>(`/api/restaurant/orders/${order.id}`,
+            {headers:outletId?{"X-Outlet-Id":outletId}:{}});
+          ++orderLoad.current;
+          if(data.status==="open" && data.tableId){
+            setTakeawayMode(false);setSelectedTableId(data.tableId);
+            await refreshAfterOrder(data);
+          } else await refreshAfterOrder(null);
+        } catch { setOrder(null); }
+        setActionError(problem.message);
+      }
+    } finally {moveLock.current=false;setActionBusy(false);}
   }
 
   async function cancelOrder() {
@@ -917,6 +956,11 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                     </div>
 
                     <div className="restaurant-order-actions">
+                      {order.tableId && order.version!=null && <button type="button" className="btn btn-secondary" disabled={actionBusy}
+                        onClick={()=>setMoveTarget({orderId:order.id,sourceTableId:order.tableId!,targetTableId:"",expectedVersion:order.version!,requestId:crypto.randomUUID()})}>
+                        Pindah meja
+                      </button>}
+
                       {isAdmin ? (
                         <button
                           type="button"
@@ -943,6 +987,19 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                     </div>
                   </div>
 
+                  {moveTarget?.orderId===order.id && <section className="finance-panel" style={{padding:16,marginBottom:12}}>
+                    <h3>Pindah meja</h3>
+                    <p>Meja asal: {order.tableName}. Semua item, harga, dan batch dapur tetap sama.</p>
+                    <label>Meja tujuan
+                      <select value={moveTarget.targetTableId} disabled={actionBusy} onChange={e=>setMoveTarget(old=>old?{...old,targetTableId:e.target.value,requestId:crypto.randomUUID()}:null)}>
+                        <option value="">Pilih meja kosong</option>
+                        {tables.filter(t=>t.id!==moveTarget.sourceTableId && t.active && t.status==="available" && (order.guestCount??0)<=t.capacity).map(t=>
+                          <option key={t.id} value={t.id}>{t.name} · {t.capacity} tamu</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="btn btn-primary" disabled={actionBusy || !moveTarget.targetTableId} onClick={()=>void moveTable()}>Konfirmasi pindah</button>
+                    <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={()=>setMoveTarget(null)}>Batal</button>
+                  </section>}
                   <section className="restaurant-order-items">
                     <div className="finance-panel-heading">
                       <div>
