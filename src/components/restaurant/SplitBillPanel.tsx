@@ -1,9 +1,10 @@
 import {useState} from "react";
-import type {RestaurantOrder,SplitAllocation} from "../../types/restaurant";
+import type {RestaurantOrder,RestaurantCheck,SplitAllocation} from "../../types/restaurant";
 const money=(n:number)=>new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(n);
-export default function SplitBillPanel({order,busy,isAdmin,onSave,onReset,onClose}:{
+export default function SplitBillPanel({order,busy,isAdmin,onSave,onReset,onClose,onPay,paymentBlocked,onRefresh,taxAllowed}:{
   order:RestaurantOrder;busy:boolean;isAdmin:boolean;
   onSave:(checks:SplitAllocation[][])=>void;onReset:()=>void;onClose:()=>void;
+  onPay:(check:RestaurantCheck,cash:number)=>void;paymentBlocked:boolean;onRefresh:()=>void;taxAllowed:boolean;
 }){
   const items=order.items.filter(x=>x.kitchenStatus!=="cancelled");
   const [count,setCount]=useState(2);
@@ -16,16 +17,24 @@ export default function SplitBillPanel({order,busy,isAdmin,onSave,onReset,onClos
     <div className="finance-panel-heading"><div><h3>Split bill</h3><p>{order.orderNumber} · {money(order.subtotal)}</p></div>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Tutup</button></div>
     {order.splitPlan ? <>
-      <p role="status">Pembagian tersimpan. Pembayaran per tagihan belum tersedia; jangan terima uang berdasarkan preview ini.</p>
+      <p role="status">Tunai saja, tanpa pajak, diskon, dan poin. Meja tetap aktif hingga semua tagihan lunas.</p>
+      {!taxAllowed && <p role="alert">Pembayaran belum tersedia: pajak aktif atau pengaturan belum terverifikasi.</p>}
+      {paymentBlocked && <div role="alert"><p>Status pembayaran belum terkonfirmasi. Jangan terima uang lagi sebelum memeriksa status.</p>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={onRefresh}>Periksa status pembayaran</button></div>}
+      <p>Sudah dibayar: <strong>{money(order.splitPlan.checks.filter(c=>c.transactionId).reduce((sum,c)=>sum+c.subtotal,0))}</strong></p>
+      <p>Sisa pembayaran: <strong>{money(order.splitPlan.checks.filter(c=>!c.transactionId).reduce((sum,c)=>sum+c.subtotal,0))}</strong></p>
       {order.splitPlan.checks.map(c=><div key={c.id} className="form-group">
         <strong>Tagihan {c.number} · {money(c.subtotal)}</strong>
         {c.lines.map(l=><p key={l.itemId}>{l.quantity} × {l.name} · {money(l.subtotal)}</p>)}
+        {c.transactionId ? <p role="status">Lunas · {c.transactionNo??c.transactionId}</p>:
+          <CashCheckForm key={c.id} check={c} disabled={busy||paymentBlocked||!taxAllowed||order.status!=="open"} onPay={cash=>onPay(c,cash)}/>}
+
       </div>)}
       <p>Total sebelum diskon/pajak: <strong>{money(order.splitPlan.subtotal)}</strong></p>
-      {isAdmin && !order.splitPlan.checks.some(c=>c.transactionId) && <button type="button" className="btn btn-secondary" disabled={busy} onClick={onReset}>Batalkan pembagian</button>}
+      {isAdmin && !order.splitPlan.checks.some(c=>c.transactionId) && <button type="button" className="btn btn-secondary" disabled={busy||paymentBlocked} onClick={onReset}>Batalkan pembagian</button>}
       {!isAdmin && <p>Hubungi owner/admin untuk membatalkan pembagian.</p>}
     </>:<fieldset disabled={busy}>
-      <p>Alokasikan setiap jumlah item ke tagihan berbeda. Semua item harus habis dialokasikan, tanpa duplikasi. Diskon, pajak, dan pembayaran belum termasuk.</p>
+      <p>Alokasikan setiap jumlah item ke tagihan berbeda. Semua item harus habis dialokasikan, tanpa duplikasi. Pembayaran sementara hanya tunai tanpa diskon dan pajak.</p>
       <label>Jumlah tagihan <select value={count} onChange={e=>{setCount(Number(e.target.value));setValues({});}}>
         {Array.from({length:11},(_,i)=>i+2).map(n=><option key={n} value={n}>{n}</option>)}
       </select></label>
@@ -44,4 +53,21 @@ export default function SplitBillPanel({order,busy,isAdmin,onSave,onReset,onClos
       <button type="button" className="btn btn-primary" disabled={!valid} onClick={()=>onSave(checks)}>Simpan pembagian</button>
     </fieldset>}
   </section>;
+}
+
+function CashCheckForm({check,disabled,onPay}:{check:RestaurantCheck;disabled:boolean;onPay:(cash:number)=>void}){
+  const [cash,setCash]=useState("");
+  const [confirm,setConfirm]=useState(false);
+  const amount=Number(cash);
+  const valid=cash.trim()!=="" && /^\d+(\.\d{1,2})?$/.test(cash.trim()) && Number.isFinite(amount) && amount>=check.subtotal && amount<=1000000000000;
+  return <fieldset disabled={disabled}>
+    <label>Uang diterima (Rp)<input type="number" min={check.subtotal} step=".01" value={cash}
+      onChange={e=>{setCash(e.target.value);setConfirm(false);}}/></label>
+    {valid && <p>Kembalian: {money(Math.round((amount-check.subtotal)*100)/100)}</p>}
+    {confirm ? <>
+      <p role="alert">Pastikan uang fisik sudah diterima. Pembayaran tidak dapat dibatalkan dari layar ini.</p>
+      <button type="button" className="btn btn-primary" disabled={!valid} onClick={()=>onPay(amount)}>Konfirmasi pembayaran</button>
+      <button type="button" className="btn btn-secondary" onClick={()=>setConfirm(false)}>Kembali</button>
+    </>:<button type="button" className="btn btn-primary" disabled={!valid} onClick={()=>setConfirm(true)}>Bayar tunai</button>}
+  </fieldset>;
 }

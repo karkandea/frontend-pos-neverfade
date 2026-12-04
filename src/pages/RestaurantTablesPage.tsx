@@ -18,6 +18,7 @@ import { startRestaurantCheckout } from "../lib/restaurantCheckout";
 import { useAuthStore } from "../stores/auth";
 import type {
   SplitAllocation,
+  RestaurantCheck,
   KitchenStation,
   ModifierCatalog,
   ModifierGroup,
@@ -96,6 +97,10 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const moveLock = useRef(false);
   const [splitOrderId,setSplitOrderId]=useState<string|null>(null);
   const splitLock=useRef(false);
+  const paymentRecoveryKey="nfpos:split-cash:"+ (user?.id??"")+":"+outletId;
+  const [uncertainPayment,setUncertainPayment]=useState<string|null>(()=>sessionStorage.getItem(paymentRecoveryKey));
+  const [splitTaxAllowed,setSplitTaxAllowed]=useState(false);
+  const paymentLock=useRef(false);
   const splitAttempt=useRef<{orderId:string;fingerprint:string;requestId:string;expectedVersion:number}|null>(null);
 
 
@@ -464,6 +469,14 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     finally{voidLock.current=false;setActionBusy(false);}
   }
 
+  async function openSplitPanel() {
+    if(!order || actionBusy)return;
+    setSplitOrderId(order.id);setSplitTaxAllowed(false);
+    try {
+      const {data}=await api.get<{showTax:boolean;defaultTax:number}>("/api/settings");
+      setSplitTaxAllowed(data.showTax===false || Number(data.defaultTax)===0);
+    }catch(e){setActionError(getApiError(e).message);}
+  }
   async function saveSplit(checks:SplitAllocation[][]) {
     if(!order || order.version==null || actionBusy || splitLock.current)return;
     const fingerprint=JSON.stringify(checks);
@@ -485,8 +498,55 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
     }
     finally {splitLock.current=false;setActionBusy(false);}
   }
+  async function refreshSplitPayment() {
+    const id=uncertainPayment;
+    if(!id || actionBusy || paymentLock.current)return;
+    paymentLock.current=true;setActionBusy(true);
+    try {
+      const {data}=await api.get<RestaurantOrder>(`/api/restaurant/orders/${id}`,{headers:outletId?{"X-Outlet-Id":outletId}:{}});
+      sessionStorage.removeItem(paymentRecoveryKey);
+      setUncertainPayment(null);
+      if(data.status==="open"){
+        ++orderLoad.current;
+        setTakeawayMode(!data.tableId);
+        if(data.tableId)setSelectedTableId(data.tableId);else setTakeawayId(data.id);
+        setSplitOrderId(data.id);
+        await refreshAfterOrder(data);
+        setSuccess("Status terbaru dimuat. Cocokkan kas fisik dan status lunas sebelum melanjutkan.");
+      } else {setSplitOrderId(null);await refreshAfterOrder(null);setSuccess("Pesanan sudah ditutup. Periksa riwayat transaksi.");}
+    } catch(e){setActionError(getApiError(e).message+" Status belum terkonfirmasi.");}
+    finally{paymentLock.current=false;setActionBusy(false);}
+  }
+  async function payCheck(check:RestaurantCheck,cash:number) {
+    if(!order?.splitPlan || order.version==null || order.status!=="open" || check.transactionId ||
+      actionBusy || paymentLock.current || uncertainPayment || !outletId || (!splitTaxAllowed && !order.splitPlan.checks.some(c=>c.transactionId)))return;
+    const current=order;
+    const plan=order.splitPlan;
+    paymentLock.current=true;setActionBusy(true);setActionError("");setSuccess("");
+    const payload={
+      outletId,restaurantOrderId:current.id,restaurantOrderVersion:current.version,
+      restaurantSplitPlanId:plan.id,restaurantCheckId:check.id,
+      items:check.lines.map(l=>({id:l.productId,restaurantOrderItemId:l.itemId,nama:l.name,qty:l.quantity,quantity:l.quantity,hargaJual:l.unitPrice,subtotal:l.subtotal})),
+      subtotal:check.subtotal,total:check.subtotal,disc:0,tax:0,discAmt:0,taxAmt:0,
+      metodePembayaran:"tunai",dibayar:cash,kembalian:Math.round((cash-check.subtotal)*100)/100
+    };
+    try{
+      sessionStorage.setItem(paymentRecoveryKey,current.id);
+      setUncertainPayment(current.id);
+      const {data}=await api.post<{id:string;noTrx:string}>("/api/transactions",payload);
+      setSuccess(`Tagihan ${check.number} lunas · ${data.noTrx}. Struk tersedia di riwayat transaksi.`);
+      const fresh=(await api.get<RestaurantOrder>(`/api/restaurant/orders/${current.id}`,{headers:{"X-Outlet-Id":outletId}})).data;
+      if(fresh.status==="open")await refreshAfterOrder(fresh);
+      else {setSplitOrderId(null);if(takeawayMode)setTakeawayId(null);await refreshAfterOrder(null);}
+      sessionStorage.removeItem(paymentRecoveryKey);setUncertainPayment(null);
+    }catch(e){
+      const problem=getApiError(e);
+      setActionError(problem.message+" Jangan terima pembayaran ulang sebelum status diperiksa.");
+    }finally{paymentLock.current=false;setActionBusy(false);}
+  }
+
   async function resetSplit() {
-    if(!order?.splitPlan || order.version==null || actionBusy || splitLock.current || !isAdmin)return;
+    if(!order?.splitPlan || order.version==null || actionBusy || splitLock.current || uncertainPayment || !isAdmin)return;
     splitLock.current=true;setActionBusy(true);setActionError("");
     try {
       const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${order.id}/split/reset`,
@@ -695,6 +755,10 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
           </div>
         ) : null}
 
+        {uncertainPayment && <div className="finance-inline-error" role="alert">
+          Status pembayaran split perlu diperiksa. Jangan terima uang lagi sebelum rekonsiliasi.
+          <button type="button" className="btn btn-secondary" disabled={actionBusy} onClick={()=>void refreshSplitPayment()}>Periksa status</button>
+        </div>}
         {actionError ? (
           <div className="finance-inline-error" role="alert">
             {actionError}
@@ -997,7 +1061,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
                     {order.splitPlan && <p role="status">Pembagian tagihan tersimpan. Buka split bill untuk melihat rincian.</p>}
                     <div className="restaurant-order-actions">
                       <button type="button" className="btn btn-secondary" disabled={actionBusy || (!order.splitPlan && (hasDraft || activeItems.reduce((sum,item)=>sum+item.qty,0)<2))}
-                        onClick={()=>setSplitOrderId(order.id)}>{order.splitPlan?"Lihat split bill":"Split bill"}</button>
+                        onClick={()=>void openSplitPanel()}>{order.splitPlan?"Lihat split bill":"Split bill"}</button>
 
                       {order.tableId && order.version!=null && <button type="button" className="btn btn-secondary" disabled={actionBusy}
                         onClick={()=>setMoveTarget({orderId:order.id,sourceTableId:order.tableId!,targetTableId:"",expectedVersion:order.version!,requestId:crypto.randomUUID()})}>
@@ -1033,7 +1097,8 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
 
                   {splitOrderId===order.id && <SplitBillPanel
                     key={order.id+":"+(order.splitPlan?.id??"draft")+":"+String(order.version)} order={order} busy={actionBusy} isAdmin={isAdmin}
-                    onSave={checks=>void saveSplit(checks)} onReset={()=>void resetSplit()} onClose={()=>setSplitOrderId(null)}/>}
+                    onSave={checks=>void saveSplit(checks)} onReset={()=>void resetSplit()} onClose={()=>setSplitOrderId(null)}
+                    onPay={(check,cash)=>void payCheck(check,cash)} paymentBlocked={!!uncertainPayment} taxAllowed={splitTaxAllowed || !!order.splitPlan?.checks.some(c=>c.transactionId)} onRefresh={()=>void refreshSplitPayment()}/>}
                   {moveTarget?.orderId===order.id && <section className="finance-panel" style={{padding:16,marginBottom:12}}>
                     <h3>Pindah meja</h3>
                     <p>Meja asal: {order.tableName}. Semua item, harga, dan batch dapur tetap sama.</p>
