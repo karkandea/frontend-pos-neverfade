@@ -30,7 +30,10 @@ export type LaundryStatusHistory = {
   at: string;
 };
 
+export type LaundryBag = {code:string;number:number;rack?:string|null};
+
 export type LaundryWorkOrder = {
+  bags?:LaundryBag[];
   servicePlan?:LaundryPlanSnapshot|null;
   id: string;
   orderNumber: string;

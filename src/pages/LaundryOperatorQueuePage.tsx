@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AppShell from "../components/layout/AppShell";
+import LaundryBagPanel from "../components/laundry/LaundryBagPanel";
+import type {LaundryBag} from "../types/laundry";
 import api from "../lib/api";
 import { getApiError } from "../lib/apiError";
-import { OUTLET_CHANGED_EVENT } from "../lib/outlet";
+import { OUTLET_CHANGED_EVENT, getActiveOutletId } from "../lib/outlet";
+import {useAuthStore} from "../stores/auth";
 
 type WorkItem = { nama: string; unit: string; quantity: number };
 type WorkOrder = {
-  id: string; orderNumber: string; customerName: string;
+  id: string; orderNumber: string; customerName: string; bags?:LaundryBag[];
   status: "received" | "in_progress" | "ready" | "completed" | "cancelled";
   notes: string; receivedAt: string; promisedAt: string;
   updatedAt: string; items: WorkItem[];
@@ -23,48 +26,59 @@ function nextStatus(status: WorkOrder["status"]) {
   return null;
 }
 
+function subscribeOutlet(change:()=>void){
+  window.addEventListener(OUTLET_CHANGED_EVENT,change);
+  return ()=>window.removeEventListener(OUTLET_CHANGED_EVENT,change);
+}
 export default function LaundryOperatorQueuePage() {
+  const outletId=useSyncExternalStore(subscribeOutlet,getActiveOutletId);
+  const actorId=useAuthStore(s=>s.user?.id??"");
+  return <OperatorOutletQueue key={actorId+":"+outletId} outletId={outletId}/>;
+}
+function OperatorOutletQueue({outletId}:{outletId:string}) {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
+  const [search,setSearch]=useState("");
+  const requestSequence=useRef(0);
+  const advancing=useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const load = useCallback(async (silent = false) => {
+    const sequence=++requestSequence.current;
     if (!silent) setLoading(true);
     try {
-      const response = await api.get<WorkOrder[]>("/api/laundry/operator");
+      const response = await api.get<WorkOrder[]>("/api/laundry/operator",{headers:outletId?{"X-Outlet-Id":outletId}:{}});
+      if(sequence!==requestSequence.current)return;
       setOrders(response.data);
       setError("");
     } catch (cause) {
-      setError(getApiError(cause).message);
+      if(sequence===requestSequence.current)setError(getApiError(cause).message);
     } finally {
-      setLoading(false);
+      if(sequence===requestSequence.current)setLoading(false);
     }
-  }, []);
+  }, [outletId]);
 
   useEffect(() => {
     // Async network loader is intentionally started once on mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
-    const interval = window.setInterval(() => { void load(true); }, 30_000);
-    const onOutletChanged = () => { setOrders([]); void load(); };
-    window.addEventListener(OUTLET_CHANGED_EVENT, onOutletChanged);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener(OUTLET_CHANGED_EVENT, onOutletChanged);
-    };
+    const interval = window.setInterval(() => { if(!advancing.current)void load(true); }, 30_000);
+    return () => {window.clearInterval(interval);++requestSequence.current;};
   }, [load]);
 
   async function advance(order: WorkOrder) {
     const next = nextStatus(order.status);
-    if (!next || busyId) return;
+    if (!next || busyId || advancing.current || !outletId) return;
+    advancing.current=true;
+    ++requestSequence.current;
     setBusyId(order.id);
     try {
-      await api.post(`/api/laundry/operator/${order.id}/status`, { status: next.status });
+      await api.post(`/api/laundry/operator/${order.id}/status`, { status: next.status },{headers:{"X-Outlet-Id":outletId}});
       await load(true);
     } catch (cause) {
       setError(getApiError(cause).message);
     } finally {
-      setBusyId("");
+      advancing.current=false;setLoading(false);setBusyId("");
     }
   }
 
@@ -80,11 +94,14 @@ export default function LaundryOperatorQueuePage() {
             {loading ? "Memuat..." : "Refresh"}
           </button>
         </div>
+        <label>Cari nomor order, scan QR tas, atau rak
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Kode tas atau rak"/>
+        </label>
         {error ? <p role="alert" className="financial-validation-error">{error}</p> : null}
         {loading && orders.length === 0 ? <p>Memuat antrean laundry...</p> : null}
         {!loading && orders.length === 0 && !error ? <div className="table-card"><p className="table-empty">Belum ada pekerjaan laundry.</p></div> : null}
         <div className="dashboard-bottom" style={{ display: "grid", gap: 16 }}>
-          {orders.map((order) => {
+          {orders.filter(order=>{const q=search.trim().toUpperCase();return !q||order.orderNumber.toUpperCase().includes(q)||order.bags?.some(b=>b.code===q||b.rack?.toUpperCase()===q);}).map((order) => {
             const next = nextStatus(order.status);
             return (
               <article key={order.id} className="table-card" style={{ padding: 18 }}>
@@ -100,6 +117,7 @@ export default function LaundryOperatorQueuePage() {
                 <ul>{order.items.map((item, index) => (
                   <li key={`${order.id}-${index}`}>{item.nama} — {item.quantity} {item.unit}</li>
                 ))}</ul>
+                <LaundryBagPanel order={order} endpoint="/api/laundry/operator" outletId={outletId} onUpdate={()=>load(true)} busy={!!busyId}/>
                 {next ? (
                   <button className="btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => void advance(order)}>
                     {busyId === order.id ? "Menyimpan..." : next.label}

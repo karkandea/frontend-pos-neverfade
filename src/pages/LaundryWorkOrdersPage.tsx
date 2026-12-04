@@ -8,6 +8,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import AppShell from "../components/layout/AppShell";
+import LaundryBagPanel from "../components/laundry/LaundryBagPanel";
 import api from "../lib/api";
 import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
 import {useAuthStore} from "../stores/auth";
@@ -34,7 +35,7 @@ type DraftItem = {
   quantity: number;
   intakeCondition?:string;
 };
-type IntakeRequest={requestId:string;customerId:string;promisedAt:string;serviceDays:number;calendarVersion:string;expectedFee:number;notes:string;items:DraftItem[]};
+type IntakeRequest={requestId:string;customerId:string;promisedAt:string;serviceDays:number;calendarVersion:string;expectedFee:number;bagCount?:number;notes:string;items:DraftItem[]};
 
 const statusTabs: Array<{
   value: "" | LaundryStatus;
@@ -125,6 +126,8 @@ function LaundryOutletView({outletId}:{outletId:string}) {
   const [calendar,setCalendar]=useState<LaundryCalendarView|null>(null);
   const [policy,setPolicy]=useState<LaundryCalendarPolicy|null>(null);
   const [days,setDays]=useState(2);
+  const [bagCount,setBagCount]=useState(1);
+  const [search,setSearch]=useState("");
   const [preview,setPreview]=useState<LaundryPlanSnapshot|null>(null);
   const [calendarBusy,setCalendarBusy]=useState(false);
   const calendarLock=useRef(false);
@@ -173,16 +176,11 @@ function LaundryOutletView({outletId}:{outletId:string}) {
     setDraftQuantity,
   ] = useState(1);
 
-  const filteredOrders = useMemo(
-    () =>
-      status
-        ? orders.filter(
-            (order) =>
-              order.status === status
-          )
-        : orders,
-    [orders, status]
-  );
+  const filteredOrders = useMemo(() => {
+    const q=search.trim().toUpperCase();
+    return orders.filter(order=>(!status||order.status===status)&&(!q||order.orderNumber.toUpperCase().includes(q)||
+      order.bags?.some(b=>b.code===q||b.rack?.toUpperCase()===q)));
+  },[orders,status,search]);
 
   const selectedProduct =
     products.find(
@@ -201,7 +199,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
         productResponse,
       ] = await Promise.all([
         api.get<LaundryWorkOrder[]>(
-          "/api/laundry/work-orders"
+          "/api/laundry/work-orders",outletConfig()
         ),
         api.get<Customer[]>(
           "/api/customers"
@@ -236,7 +234,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
 
   function openCreate() {
     setCustomerId("");
-    setDays(2);setPreview(null);setCalendar(null);setPolicy(null);
+    setDays(2);setBagCount(1);setPreview(null);setCalendar(null);setPolicy(null);
     void loadCalendar();
     setNotes("");
     setDraftItems([]);
@@ -367,8 +365,9 @@ function LaundryOutletView({outletId}:{outletId:string}) {
       return;
     }
     if(pendingIntake)return;
+    if(!Number.isInteger(bagCount)||bagCount<1||bagCount>20){setCreateError("Jumlah tas 1–20.");return;}
     await submitIntake({requestId:crypto.randomUUID(),customerId,promisedAt:preview.promisedAt,
-      serviceDays:preview.serviceDays,calendarVersion:preview.calendarVersion,expectedFee:preview.fee??0,
+      serviceDays:preview.serviceDays,calendarVersion:preview.calendarVersion,expectedFee:preview.fee??0,bagCount,
       notes,items:draftItems});
   }
 
@@ -498,6 +497,12 @@ function LaundryOutletView({outletId}:{outletId:string}) {
           </button>
         </div>
 
+        <div className="form-group">
+          <label>Cari nomor order, scan QR tas, atau kode rak
+            <input value={search} onChange={e=>{setSearch(e.target.value);setStatus("");}} placeholder="Scan atau ketik kode" />
+          </label>
+          {search&&<button type="button" className="btn-secondary" onClick={()=>setSearch("")}>Hapus pencarian</button>}
+        </div>
         <div
           className="laundry-status-tabs"
           aria-label="Filter status pesanan laundry"
@@ -557,7 +562,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
           0 ? (
           <div className="table-card table-empty">
             <p>
-              Belum ada pesanan pada status ini.
+              {search?"Tidak ada pesanan yang cocok dengan pencarian.":"Belum ada pesanan pada status ini."}
             </p>
             <button
               type="button"
@@ -705,6 +710,8 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                       </p>
                     ) : null}
 
+                    <LaundryBagPanel order={order} endpoint="/api/laundry/work-orders" outletId={outletId}
+                      onUpdate={load} busy={!!busyId} allowPrint/>
                     <div className="laundry-order-actions">
                       {order.status ===
                       "received" ? (
@@ -954,6 +961,9 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                 </div>
 
                 <div className="form-group span-2">
+                  <label>Jumlah tas
+                    <input type="number" min={1} max={20} step={1} value={bagCount} disabled={busyId==="create"} onChange={e=>setBagCount(Number(e.target.value))}/>
+                  </label>
                   <label>Paket layanan
                     <select value={days} disabled={calendarBusy||busyId==="create"} onChange={e=>{setDays(Number(e.target.value));setPreview(null);}}>
                       <option value={1}>Express · 1 hari layanan</option>
