@@ -8,6 +8,8 @@ export type LaundryStatus =
 export type LaundryPaymentStatus = "unpaid" | "paid";
 
 export type LaundryWorkOrderItem = {
+  intakeCondition?:string|null;
+  isPackageFee?:boolean;
   id: string;
   productId: string;
   nama: string;
@@ -52,6 +54,6 @@ export type LaundryWorkOrder = {
 };
 
 
-export type LaundryCalendarPolicy={serviceWeekdays:number[];cutoff:string;promiseTime:string};
+export type LaundryCalendarPolicy={serviceWeekdays:number[];cutoff:string;promiseTime:string;feeProducts?:Record<string,string>|null};
 export type LaundryCalendarView={version:string;timeZone:string;configured:boolean;policy:LaundryCalendarPolicy};
-export type LaundryPlanSnapshot={serviceDays:number;name:string;timeZone:string;calendarVersion:string;policy:LaundryCalendarPolicy;receivedAt:string;promisedAt:string};
+export type LaundryPlanSnapshot={serviceDays:number;name:string;timeZone:string;calendarVersion:string;policy:LaundryCalendarPolicy;receivedAt:string;promisedAt:string;feeProductId?:string|null;fee?:number;feeName?:string|null};

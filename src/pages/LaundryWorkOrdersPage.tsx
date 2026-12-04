@@ -32,7 +32,9 @@ type Customer = {
 type DraftItem = {
   productId: string;
   quantity: number;
+  intakeCondition?:string;
 };
+type IntakeRequest={requestId:string;customerId:string;promisedAt:string;serviceDays:number;calendarVersion:string;expectedFee:number;notes:string;items:DraftItem[]};
 
 const statusTabs: Array<{
   value: "" | LaundryStatus;
@@ -127,6 +129,12 @@ function LaundryOutletView({outletId}:{outletId:string}) {
   const [calendarBusy,setCalendarBusy]=useState(false);
   const calendarLock=useRef(false);
   const createLock=useRef(false);
+  const actorId=useAuthStore(s=>s.user?.id??"");
+  const recoveryKey="nfpos:laundry-intake:"+actorId+":"+outletId;
+  const [pendingIntake,setPendingIntake]=useState<IntakeRequest|null>(()=>{
+    try{const raw=sessionStorage.getItem(recoveryKey);return raw?JSON.parse(raw) as IntakeRequest:null;}catch{return null;}
+  });
+
   function outletConfig(){return {headers:outletId?{"X-Outlet-Id":outletId}:{}};}
   async function loadCalendar(){
     if(calendarLock.current)return;
@@ -239,6 +247,9 @@ function LaundryOutletView({outletId}:{outletId:string}) {
   }
 
   function addDraftItem() {
+    if (selectedProduct && Object.values(calendar?.policy.feeProducts??{}).includes(selectedProduct.id)) {
+      setCreateError("Biaya paket ditambahkan otomatis.");return;
+    }
     if (!selectedProduct) {
       setCreateError(
         "Pilih produk atau layanan terlebih dahulu."
@@ -355,37 +366,28 @@ function LaundryOutletView({outletId}:{outletId:string}) {
       setCreateError("Periksa estimasi paket terlebih dahulu.");
       return;
     }
-    createLock.current=true;
-    setBusyId("create");
-    setCreateError("");
+    if(pendingIntake)return;
+    await submitIntake({requestId:crypto.randomUUID(),customerId,promisedAt:preview.promisedAt,
+      serviceDays:preview.serviceDays,calendarVersion:preview.calendarVersion,expectedFee:preview.fee??0,
+      notes,items:draftItems});
+  }
 
-    try {
-      await api.post(
-        "/api/laundry/work-orders",
-        {
-          customerId,
-          promisedAt:preview.promisedAt,
-          serviceDays:preview.serviceDays,calendarVersion:preview.calendarVersion,
-          notes,
-          items: draftItems,
-        },outletConfig()
-      );
-
-      setCreateOpen(false);
-      await load();
-    } catch (
-      createRequestError
-    ) {
-      setPreview(null);
-      setCreateError(
-        getErrorMessage(
-          createRequestError
-        )
-      );
-    } finally {
-      createLock.current=false;
-      setBusyId("");
-    }
+  async function submitIntake(payload:IntakeRequest){
+    if(createLock.current||!actorId||!outletId)return;
+    createLock.current=true;setBusyId("create");setCreateError("");
+    try{
+      sessionStorage.setItem(recoveryKey,JSON.stringify(payload));
+      setPendingIntake(payload);
+      await api.post("/api/laundry/work-orders",payload,outletConfig());
+      sessionStorage.removeItem(recoveryKey);setPendingIntake(null);
+      setCreateOpen(false);await load();
+    }catch(e){
+      const status=(e as {response?:{status?:number}})?.response?.status;
+      if(status!==undefined && [400,403,404,409,422].includes(status)){
+        sessionStorage.removeItem(recoveryKey);setPendingIntake(null);setPreview(null);
+        setCreateError(getErrorMessage(e));
+      }else setCreateError(getErrorMessage(e)+" Pulihkan permintaan yang sama sebelum membuat order baru.");
+    }finally{createLock.current=false;setBusyId("");}
   }
 
   async function updateStatus(
@@ -664,6 +666,8 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                                   item.unit
                                 : ""}
                             </span>
+                            {item.intakeCondition&&<small>Kondisi: {item.intakeCondition}</small>}
+                            {item.isPackageFee&&<small>Biaya paket</small>}
                             <strong>
                               {rupiah(
                                 item.subtotal
@@ -901,6 +905,11 @@ function LaundryOutletView({outletId}:{outletId:string}) {
             </div>
 
             <div className="modal-body">
+              {pendingIntake&&<div role="alert">
+                <p>Ada intake yang belum terkonfirmasi. Jangan buat ulang; pulihkan referensi sebelumnya.</p>
+                <button type="button" className="btn-primary" disabled={busyId==="create"} onClick={()=>void submitIntake(pendingIntake)}>Pulihkan intake</button>
+              </div>}
+              <fieldset disabled={!!pendingIntake||busyId==="create"} style={{border:0,padding:0}}>
               <div className="form-grid-2">
                 <div className="form-group">
                   <label htmlFor="laundry-customer">
@@ -962,12 +971,20 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                         onChange={e=>setPolicy(old=>old?{...old,serviceWeekdays:e.target.checked?[...old.serviceWeekdays,i]:old.serviceWeekdays.filter(d=>d!==i)}:null)}/>{day}</label>)}
                     <label>Cutoff<input type="time" value={policy.cutoff} disabled={calendarBusy||busyId==="create"} onChange={e=>setPolicy(old=>old?{...old,cutoff:e.target.value}:null)}/></label>
                     <label>Jam janji<input type="time" value={policy.promiseTime} disabled={calendarBusy||busyId==="create"} onChange={e=>setPolicy(old=>old?{...old,promiseTime:e.target.value}:null)}/></label>
+                    {[1,2,3].map(day=><label key={day}>Biaya paket {day} hari
+                      <select disabled={calendarBusy||busyId==="create"} value={policy.feeProducts?.[String(day)]??""}
+                        onChange={e=>setPolicy(old=>{if(!old)return null;const feeProducts={...(old.feeProducts??{})};
+                          if(e.target.value)feeProducts[String(day)]=e.target.value;else delete feeProducts[String(day)];
+                          return {...old,feeProducts};})}>
+                        <option value="">Tanpa biaya tambahan</option>
+                        {products.filter(p=>p.type==="service"&&!p.tracksStock).map(p=><option key={p.id} value={p.id}>{p.nama} · {rupiah(p.hargaJual)}</option>)}
+                      </select></label>)}
                     <button type="button" className="btn-secondary" disabled={calendarBusy||busyId==="create"||!policy.serviceWeekdays.length} onClick={()=>void saveCalendar()}>Simpan kalender</button>
                   </details>}
                   <button type="button" className="btn-secondary" disabled={calendarBusy||busyId==="create"} onClick={()=>void loadCalendar()}>Muat ulang kalender</button>
                   <button type="button" className="btn-primary" disabled={!calendar?.configured||calendarBusy||busyId==="create"} onClick={()=>void previewPlan()}>Hitung estimasi</button>
                   {preview&&<p role="status"><strong>Janji selesai: {new Date(preview.promisedAt).toLocaleString("id-ID",{timeZone:preview.timeZone,dateStyle:"full",timeStyle:"short"})}</strong> · {preview.timeZone}</p>}
-                  <small>Biaya tambahan paket belum tersedia; harga mengikuti layanan yang dipilih.</small>
+                  {preview&&<p>Biaya paket: {rupiah(preview.fee??0)} {preview.feeName??""} · Estimasi total: <strong>{rupiah((preview.fee??0)+draftItems.reduce((sum,item)=>sum+item.quantity*(products.find(p=>p.id===item.productId)?.hargaJual??0),0))}</strong></p>}
                 </div>
 
                 <div className="form-group">
@@ -994,7 +1011,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                     <option value="">
                       Pilih item
                     </option>
-                    {products.map(
+                    {products.filter(p=>!Object.values(calendar?.policy.feeProducts??{}).includes(p.id)).map(
                       (product) => (
                         <option
                           key={
@@ -1124,6 +1141,11 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                                     product.satuan
                                   : ""}
                               </span>
+                              <label>Kondisi khusus
+                                <textarea maxLength={500} value={item.intakeCondition??""}
+                                  placeholder="Noda, sobek, warna luntur..."
+                                  onChange={e=>setDraftItems(old=>old.map(x=>x.productId===item.productId?{...x,intakeCondition:e.target.value}:x))}/>
+                              </label>
                               <button
                                 type="button"
                                 className="btn-secondary"
@@ -1175,6 +1197,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                 </div>
               </div>
 
+              </fieldset>
               {createError ? (
                 <p
                   className="financial-validation-error"
@@ -1199,7 +1222,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                 type="button"
                 className="btn-primary"
                 disabled={
-                  busyId === "create" || calendarBusy || !preview
+                  busyId === "create" || calendarBusy || !preview || !!pendingIntake
                 }
                 onClick={() =>
                   void createOrder()
