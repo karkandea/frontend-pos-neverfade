@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import AppShell from "../components/layout/AppShell";
+import RestaurantRefundPanel from "../components/restaurant/RestaurantRefundPanel";
 import TransactionPriceAudit from "../components/kasir/TransactionPriceAudit";
 import { useAuthStore } from "../stores/auth";
 import { useTenantContextStore } from "../stores/tenantContext";
@@ -17,6 +18,7 @@ import { getActiveOutletId, OUTLET_CHANGED_EVENT } from "../lib/outlet";
 type TransactionItem = {
   id: string;
   transactionItemId?: string;
+  priceSource?: string;
   nama: string;
   hargaJual: number;
   qty: number;
@@ -139,6 +141,7 @@ function TransactionHistory({ search, setSearch }: {
   setSearch: (search: string) => void;
 }) {
   const role = useAuthStore(state => state.user?.role);
+  const actorId = useAuthStore(state => state.user?.id ?? "");
   const showAudit = useTenantContextStore(state => state.hasCapability("multi_pricing")) && (role === "owner" || role === "admin");
   const [transactions, setTransactions] =
     useState<Transaction[]>([]);
@@ -605,6 +608,8 @@ function TransactionHistory({ search, setSearch }: {
                   ))}
                 </div>
 
+                {(role==="owner"||role==="admin") && selected.status==="paid" && selected.items.length>0 &&
+                  selected.items.every(i=>i.priceSource==="restaurant") && <RestaurantRefundPanel key={selected.id+":"+actorId} transactionId={selected.id} actorId={actorId}/>}
                 {showAudit && selected.status === "paid" && <TransactionPriceAudit key={selected.id} transactionId={selected.id} items={selected.items} />}
 
                 <div className="form-grid-2">

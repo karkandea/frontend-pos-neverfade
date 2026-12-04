@@ -18,6 +18,8 @@ type Period =
 
 type Summary = {
   omzet: number;
+  restaurantRefunds?: number;
+  salesAfterRestaurantRefunds?: number;
   transaksi: number;
   avg: number;
   pelanggan: number;
@@ -427,6 +429,11 @@ export default function LaporanPage() {
                           </strong>
                         </div>
 
+                        {summary.restaurantRefunds !== undefined && <>
+                          <div className="summary-row"><span>Refund restoran (tanggal pengembalian)</span><strong>{rupiah(summary.restaurantRefunds)}</strong></div>
+                          <div className="summary-row"><span>Penjualan setelah refund restoran</span><strong>{rupiah(summary.salesAfterRestaurantRefunds ?? summary.omzet)}</strong></div>
+                          <p className="section-sub">Ringkasan ini mengurangi refund restoran saja; grafik, jumlah transaksi, dan estimasi laba tetap berdasarkan penjualan asli.</p>
+                        </>}
                         <div className="summary-row">
                           <span>
                             Total Transaksi
