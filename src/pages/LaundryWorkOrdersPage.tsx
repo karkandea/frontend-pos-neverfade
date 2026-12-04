@@ -10,6 +10,7 @@ import { useNavigate } from "react-router-dom";
 import AppShell from "../components/layout/AppShell";
 import LaundryBagPanel from "../components/laundry/LaundryBagPanel";
 import LaundryQualityPanel from "../components/laundry/LaundryQualityPanel";
+import LaundryDepositPanel from "../components/laundry/LaundryDepositPanel";
 import api from "../lib/api";
 import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
 import {useAuthStore} from "../stores/auth";
@@ -715,6 +716,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                       key={order.id+":"+(order.qualityCheck?.revision??0)} order={order} endpoint="/api/laundry/work-orders" outletId={outletId} onUpdate={load} busy={!!busyId}/>}
                     <LaundryBagPanel order={order} endpoint="/api/laundry/work-orders" outletId={outletId}
                       onUpdate={load} busy={!!busyId} allowPrint/>
+                    <LaundryDepositPanel order={order} outletId={outletId} actorId={actorId} isAdmin={isAdmin} onUpdate={load} busy={!!busyId}/>
                     <div className="laundry-order-actions">
                       {order.status ===
                       "received" ? (
@@ -776,13 +778,14 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                             <button
                               type="button"
                               className="btn-primary"
+                              disabled={!!order.deposit || !!busyId}
                               onClick={() =>
                                 payOrder(
                                   order
                                 )
                               }
                             >
-                              Bayar di Kasir
+                              {order.deposit?"Pelunasan DP belum tersedia":"Bayar di Kasir"}
                             </button>
                           ) : (
                             <button
