@@ -100,6 +100,6 @@ export type RestaurantProduct = {
 
 
 export type RestaurantCheckLine = {itemId:string;productId:string;name:string;quantity:number;unitPrice:number;subtotal:number};
-export type RestaurantCheck = {id:string;number:number;lines:RestaurantCheckLine[];subtotal:number;transactionId?:string|null;paidAt?:string|null;paidBy?:string|null;transactionNo?:string|null;discountAmount?:number;taxAmount?:number;total?:number|null};
+export type RestaurantCheck = {id:string;number:number;lines:RestaurantCheckLine[];subtotal:number;transactionId?:string|null;paidAt?:string|null;paidBy?:string|null;transactionNo?:string|null;discountAmount?:number;taxAmount?:number;total?:number|null;cashAttempt?:{id:string;actorId:string;shiftId?:string|null;cash:number;preparedAt:string}|null};
 export type RestaurantSplitPlan = {id:string;requestId:string;createdBy:string;expectedVersion:number;createdAt:string;checks:RestaurantCheck[];subtotal:number;discountRate?:number;taxRate?:number|null;discountAmount?:number;taxAmount?:number;total?:number|null};
 export type SplitAllocation = {itemId:string;quantity:number};
