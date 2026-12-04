@@ -32,7 +32,11 @@ export type LaundryStatusHistory = {
 
 export type LaundryBag = {code:string;number:number;rack?:string|null};
 
+export type LaundryQualityCheck={revision:number;result:"passed"|"failed";reason:string;checkedAt:string;checkedBy:string};
+
 export type LaundryWorkOrder = {
+  requiresQualityCheck?:boolean;
+  qualityCheck?:LaundryQualityCheck|null;
   bags?:LaundryBag[];
   servicePlan?:LaundryPlanSnapshot|null;
   id: string;

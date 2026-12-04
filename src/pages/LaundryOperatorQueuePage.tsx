@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AppShell from "../components/layout/AppShell";
 import LaundryBagPanel from "../components/laundry/LaundryBagPanel";
-import type {LaundryBag} from "../types/laundry";
+import LaundryQualityPanel from "../components/laundry/LaundryQualityPanel";
+import type {LaundryBag,LaundryQualityCheck} from "../types/laundry";
 import api from "../lib/api";
 import { getApiError } from "../lib/apiError";
 import { OUTLET_CHANGED_EVENT, getActiveOutletId } from "../lib/outlet";
 import {useAuthStore} from "../stores/auth";
 
-type WorkItem = { nama: string; unit: string; quantity: number };
+type WorkItem = { nama: string; unit: string; quantity: number; intakeCondition?:string|null };
 type WorkOrder = {
   id: string; orderNumber: string; customerName: string; bags?:LaundryBag[];
   status: "received" | "in_progress" | "ready" | "completed" | "cancelled";
   notes: string; receivedAt: string; promisedAt: string;
-  updatedAt: string; items: WorkItem[];
+  updatedAt: string; items: WorkItem[]; requiresQualityCheck?:boolean;qualityCheck?:LaundryQualityCheck|null;serviceDays?:number|null;timeZone?:string|null;
 };
 
 const statusNames: Record<WorkOrder["status"], string> = {
@@ -38,6 +39,8 @@ export default function LaundryOperatorQueuePage() {
 function OperatorOutletQueue({outletId}:{outletId:string}) {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [search,setSearch]=useState("");
+  const [showHistory,setShowHistory]=useState(false);
+  const [lastSync,setLastSync]=useState(0);
   const requestSequence=useRef(0);
   const advancing=useRef(false);
   const [loading, setLoading] = useState(true);
@@ -49,7 +52,7 @@ function OperatorOutletQueue({outletId}:{outletId:string}) {
     try {
       const response = await api.get<WorkOrder[]>("/api/laundry/operator",{headers:outletId?{"X-Outlet-Id":outletId}:{}});
       if(sequence!==requestSequence.current)return;
-      setOrders(response.data);
+      setOrders(response.data);setLastSync(Date.now());
       setError("");
     } catch (cause) {
       if(sequence===requestSequence.current)setError(getApiError(cause).message);
@@ -97,12 +100,22 @@ function OperatorOutletQueue({outletId}:{outletId:string}) {
         <label>Cari nomor order, scan QR tas, atau rak
           <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Kode tas atau rak"/>
         </label>
+        <label><input type="checkbox" checked={showHistory} onChange={e=>setShowHistory(e.target.checked)}/> Tampilkan riwayat selesai/batal</label>
+        <p>Sinkron terakhir: {lastSync?new Date(lastSync).toLocaleTimeString("id-ID"):"Belum sinkron"}</p>
+        {error&&<p role="status">Data belum tersinkron. Refresh sebelum mengubah status.</p>}
         {error ? <p role="alert" className="financial-validation-error">{error}</p> : null}
         {loading && orders.length === 0 ? <p>Memuat antrean laundry...</p> : null}
         {!loading && orders.length === 0 && !error ? <div className="table-card"><p className="table-empty">Belum ada pekerjaan laundry.</p></div> : null}
         <div className="dashboard-bottom" style={{ display: "grid", gap: 16 }}>
-          {orders.filter(order=>{const q=search.trim().toUpperCase();return !q||order.orderNumber.toUpperCase().includes(q)||order.bags?.some(b=>b.code===q||b.rack?.toUpperCase()===q);}).map((order) => {
-            const next = nextStatus(order.status);
+          {orders.filter(order=>{
+            if(!showHistory&&["completed","cancelled"].includes(order.status))return false;
+            const q=search.trim().toUpperCase();return !q||order.orderNumber.toUpperCase().includes(q)||order.bags?.some(b=>b.code===q||b.rack?.toUpperCase()===q);
+          }).sort((a,b)=>{
+            const rank=(o:WorkOrder)=>["received","in_progress"].includes(o.status)?0:o.status==="ready"?1:2;
+            return rank(a)-rank(b)||Date.parse(a.promisedAt)-Date.parse(b.promisedAt);
+          }).map((order) => {
+            const next = order.status==="in_progress"&&(order.requiresQualityCheck||order.qualityCheck)?null:nextStatus(order.status);
+            const overdue=["received","in_progress"].includes(order.status)&&Date.parse(order.promisedAt)<lastSync;
             return (
               <article key={order.id} className="table-card" style={{ padding: 18 }}>
                 <div className="card-header">
@@ -112,14 +125,19 @@ function OperatorOutletQueue({outletId}:{outletId:string}) {
                   </div>
                   <span className="status-badge">{statusNames[order.status]}</span>
                 </div>
-                <p>Estimasi selesai: {new Date(order.promisedAt).toLocaleString("id-ID")}</p>
+                <p>Janji selesai: {new Date(order.promisedAt).toLocaleString("id-ID",{timeZone:order.timeZone??"Asia/Jakarta"})}</p>
+                {order.serviceDays===1&&<span className="status-badge">Express</span>}
+                {overdue&&<strong className="laundry-overdue">Terlambat</strong>}
                 {order.notes ? <p>Catatan: {order.notes}</p> : null}
                 <ul>{order.items.map((item, index) => (
-                  <li key={`${order.id}-${index}`}>{item.nama} — {item.quantity} {item.unit}</li>
+                  <li key={`${order.id}-${index}`}>{item.nama} — {item.quantity} {item.unit}{item.intakeCondition&&<p>Kondisi: {item.intakeCondition}</p>}</li>
                 ))}</ul>
-                <LaundryBagPanel order={order} endpoint="/api/laundry/operator" outletId={outletId} onUpdate={()=>load(true)} busy={!!busyId}/>
+                <LaundryBagPanel order={order} endpoint="/api/laundry/operator" outletId={outletId} onUpdate={()=>load(true)} busy={!!busyId||!!error}/>
+                {(order.requiresQualityCheck||order.qualityCheck)&&<LaundryQualityPanel
+                  key={order.id+":"+(order.qualityCheck?.revision??0)} order={order} endpoint="/api/laundry/operator" outletId={outletId}
+                  onUpdate={()=>load(true)} busy={!!busyId||!!error}/>}
                 {next ? (
-                  <button className="btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => void advance(order)}>
+                  <button className="btn-primary" type="button" disabled={Boolean(busyId)||!!error} onClick={() => void advance(order)}>
                     {busyId === order.id ? "Menyimpan..." : next.label}
                   </button>
                 ) : null}
