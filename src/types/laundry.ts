@@ -29,6 +29,7 @@ export type LaundryStatusHistory = {
 };
 
 export type LaundryWorkOrder = {
+  servicePlan?:LaundryPlanSnapshot|null;
   id: string;
   orderNumber: string;
   customerId: string;
@@ -49,3 +50,8 @@ export type LaundryWorkOrder = {
   items: LaundryWorkOrderItem[];
   statusHistory: LaundryStatusHistory[];
 };
+
+
+export type LaundryCalendarPolicy={serviceWeekdays:number[];cutoff:string;promiseTime:string};
+export type LaundryCalendarView={version:string;timeZone:string;configured:boolean;policy:LaundryCalendarPolicy};
+export type LaundryPlanSnapshot={serviceDays:number;name:string;timeZone:string;calendarVersion:string;policy:LaundryCalendarPolicy;receivedAt:string;promisedAt:string};

@@ -1,16 +1,23 @@
 import {
   useEffect,
   useMemo,
+  useRef,
+  useSyncExternalStore,
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 
 import AppShell from "../components/layout/AppShell";
 import api from "../lib/api";
+import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
+import {useAuthStore} from "../stores/auth";
 import { startLaundryCheckout } from "../lib/laundryCheckout";
 import { buildLaundryWhatsAppUrl } from "../lib/laundryWhatsapp";
 import { useTenantContextStore } from "../stores/tenantContext";
 import type {
+  LaundryCalendarView,
+  LaundryCalendarPolicy,
+  LaundryPlanSnapshot,
   LaundryStatus,
   LaundryWorkOrder,
 } from "../types/laundry";
@@ -71,16 +78,18 @@ function getErrorMessage(error: unknown) {
   );
 }
 
-function toLocalInputValue(date: Date) {
-  const local = new Date(
-    date.getTime() -
-      date.getTimezoneOffset() * 60_000
-  );
-
-  return local.toISOString().slice(0, 16);
+function subscribeOutlet(change:()=>void) {
+  window.addEventListener(OUTLET_CHANGED_EVENT,change);
+  return ()=>window.removeEventListener(OUTLET_CHANGED_EVENT,change);
 }
 
 export default function LaundryWorkOrdersPage() {
+  const outletId=useSyncExternalStore(subscribeOutlet,getActiveOutletId);
+  const actorId=useAuthStore(s=>s.user?.id??"");
+  return <LaundryOutletView key={actorId+":"+outletId} outletId={outletId}/>;
+}
+
+function LaundryOutletView({outletId}:{outletId:string}) {
   const navigate = useNavigate();
   const tenantName =
     useTenantContextStore(
@@ -109,15 +118,40 @@ export default function LaundryWorkOrdersPage() {
     useState("");
   const [customerId, setCustomerId] =
     useState("");
-  const [promisedAt, setPromisedAt] =
-    useState(() =>
-      toLocalInputValue(
-        new Date(
-          Date.now() +
-            24 * 60 * 60 * 1000
-        )
-      )
-    );
+  const role=useAuthStore(s=>s.user?.role);
+  const isAdmin=role==="owner"||role==="admin";
+  const [calendar,setCalendar]=useState<LaundryCalendarView|null>(null);
+  const [policy,setPolicy]=useState<LaundryCalendarPolicy|null>(null);
+  const [days,setDays]=useState(2);
+  const [preview,setPreview]=useState<LaundryPlanSnapshot|null>(null);
+  const [calendarBusy,setCalendarBusy]=useState(false);
+  const calendarLock=useRef(false);
+  const createLock=useRef(false);
+  function outletConfig(){return {headers:outletId?{"X-Outlet-Id":outletId}:{}};}
+  async function loadCalendar(){
+    if(calendarLock.current)return;
+    calendarLock.current=true;setCalendarBusy(true);setPreview(null);
+    try{const {data}=await api.get<LaundryCalendarView>("/api/laundry/calendar",outletConfig());
+      setCalendar(data);setPolicy(data.policy);
+    }catch(e){setCreateError(getErrorMessage(e));setCalendar(null);setPolicy(null);}
+    finally{calendarLock.current=false;setCalendarBusy(false);}
+  }
+  async function saveCalendar(){
+    if(!isAdmin||!calendar||!policy||calendarLock.current)return;
+    calendarLock.current=true;setCalendarBusy(true);setPreview(null);setCreateError("");
+    try{const {data}=await api.put<LaundryCalendarView>("/api/laundry/calendar",{version:calendar.version,policy},outletConfig());
+      setCalendar(data);setPolicy(data.policy);
+    }catch(e){setCreateError(getErrorMessage(e)+" Muat ulang kalender sebelum mencoba lagi.");}
+    finally{calendarLock.current=false;setCalendarBusy(false);}
+  }
+  async function previewPlan(){
+    if(!calendar?.configured||calendarLock.current)return;
+    calendarLock.current=true;setCalendarBusy(true);setPreview(null);setCreateError("");
+    try{const {data}=await api.get<LaundryPlanSnapshot>("/api/laundry/calendar/preview",{...outletConfig(),params:{days}});
+      setPreview(data);
+    }catch(e){setCreateError(getErrorMessage(e));}
+    finally{calendarLock.current=false;setCalendarBusy(false);}
+  }
   const [notes, setNotes] =
     useState("");
   const [draftItems, setDraftItems] =
@@ -194,14 +228,8 @@ export default function LaundryWorkOrdersPage() {
 
   function openCreate() {
     setCustomerId("");
-    setPromisedAt(
-      toLocalInputValue(
-        new Date(
-          Date.now() +
-            24 * 60 * 60 * 1000
-        )
-      )
-    );
+    setDays(2);setPreview(null);setCalendar(null);setPolicy(null);
+    void loadCalendar();
     setNotes("");
     setDraftItems([]);
     setDraftProductId("");
@@ -323,21 +351,11 @@ export default function LaundryWorkOrdersPage() {
       return;
     }
 
-    const eta =
-      new Date(promisedAt);
-
-    if (
-      !promisedAt ||
-      Number.isNaN(
-        eta.getTime()
-      )
-    ) {
-      setCreateError(
-        "Estimasi selesai wajib diisi."
-      );
+    if (!preview || preview.serviceDays!==days || calendarBusy || createLock.current) {
+      setCreateError("Periksa estimasi paket terlebih dahulu.");
       return;
     }
-
+    createLock.current=true;
     setBusyId("create");
     setCreateError("");
 
@@ -346,11 +364,11 @@ export default function LaundryWorkOrdersPage() {
         "/api/laundry/work-orders",
         {
           customerId,
-          promisedAt:
-            eta.toISOString(),
+          promisedAt:preview.promisedAt,
+          serviceDays:preview.serviceDays,calendarVersion:preview.calendarVersion,
           notes,
           items: draftItems,
-        }
+        },outletConfig()
       );
 
       setCreateOpen(false);
@@ -358,12 +376,14 @@ export default function LaundryWorkOrdersPage() {
     } catch (
       createRequestError
     ) {
+      setPreview(null);
       setCreateError(
         getErrorMessage(
           createRequestError
         )
       );
     } finally {
+      createLock.current=false;
       setBusyId("");
     }
   }
@@ -599,6 +619,7 @@ export default function LaundryWorkOrdersPage() {
                     </div>
 
                     <div className="laundry-order-meta">
+                      {order.servicePlan&&<span>{order.servicePlan.name}</span>}
                       <span>
                         ETA{" "}
                         {new Date(
@@ -606,8 +627,7 @@ export default function LaundryWorkOrdersPage() {
                         ).toLocaleString(
                           "id-ID",
                           {
-                            timeZone:
-                              "Asia/Jakarta",
+                            timeZone: order.servicePlan?.timeZone ?? "Asia/Jakarta",
                             dateStyle:
                               "medium",
                             timeStyle:
@@ -924,25 +944,30 @@ export default function LaundryWorkOrdersPage() {
                   </select>
                 </div>
 
-                <div className="form-group">
-                  <label htmlFor="laundry-eta">
-                    Estimasi selesai
+                <div className="form-group span-2">
+                  <label>Paket layanan
+                    <select value={days} disabled={calendarBusy||busyId==="create"} onChange={e=>{setDays(Number(e.target.value));setPreview(null);}}>
+                      <option value={1}>Express · 1 hari layanan</option>
+                      <option value={2}>Reguler · 2 hari layanan</option>
+                      <option value={3}>Reguler · 3 hari layanan</option>
+                    </select>
                   </label>
-                  <input
-                    id="laundry-eta"
-                    type="datetime-local"
-                    value={
-                      promisedAt
-                    }
-                    onChange={(
-                      event
-                    ) =>
-                      setPromisedAt(
-                        event.target
-                          .value
-                      )
-                    }
-                  />
+                  {calendar && <p>Zona waktu {calendar.timeZone} · cutoff {calendar.policy.cutoff} · jam janji {calendar.policy.promiseTime}</p>}
+                  {!calendar?.configured && <p role="status">Kalender belum dikonfirmasi owner/admin.</p>}
+                  {isAdmin&&calendar&&policy&&<details open={!calendar.configured||undefined}>
+                    <summary>Pengaturan kalender outlet</summary>
+                    <p>Pilih hari layanan. Kebijakan contoh Senin–Sabtu, cutoff 15.00, janji 17.00. Perubahan tidak menggeser pesanan lama.</p>
+                    {["Min","Sen","Sel","Rab","Kam","Jum","Sab"].map((day,i)=><label key={i} style={{display:"inline-block",marginRight:8}}>
+                      <input type="checkbox" checked={policy.serviceWeekdays.includes(i)} disabled={calendarBusy||busyId==="create"}
+                        onChange={e=>setPolicy(old=>old?{...old,serviceWeekdays:e.target.checked?[...old.serviceWeekdays,i]:old.serviceWeekdays.filter(d=>d!==i)}:null)}/>{day}</label>)}
+                    <label>Cutoff<input type="time" value={policy.cutoff} disabled={calendarBusy||busyId==="create"} onChange={e=>setPolicy(old=>old?{...old,cutoff:e.target.value}:null)}/></label>
+                    <label>Jam janji<input type="time" value={policy.promiseTime} disabled={calendarBusy||busyId==="create"} onChange={e=>setPolicy(old=>old?{...old,promiseTime:e.target.value}:null)}/></label>
+                    <button type="button" className="btn-secondary" disabled={calendarBusy||busyId==="create"||!policy.serviceWeekdays.length} onClick={()=>void saveCalendar()}>Simpan kalender</button>
+                  </details>}
+                  <button type="button" className="btn-secondary" disabled={calendarBusy||busyId==="create"} onClick={()=>void loadCalendar()}>Muat ulang kalender</button>
+                  <button type="button" className="btn-primary" disabled={!calendar?.configured||calendarBusy||busyId==="create"} onClick={()=>void previewPlan()}>Hitung estimasi</button>
+                  {preview&&<p role="status"><strong>Janji selesai: {new Date(preview.promisedAt).toLocaleString("id-ID",{timeZone:preview.timeZone,dateStyle:"full",timeStyle:"short"})}</strong> · {preview.timeZone}</p>}
+                  <small>Biaya tambahan paket belum tersedia; harga mengikuti layanan yang dipilih.</small>
                 </div>
 
                 <div className="form-group">
@@ -1174,8 +1199,7 @@ export default function LaundryWorkOrdersPage() {
                 type="button"
                 className="btn-primary"
                 disabled={
-                  busyId ===
-                  "create"
+                  busyId === "create" || calendarBusy || !preview
                 }
                 onClick={() =>
                   void createOrder()
