@@ -99,7 +99,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   const splitLock=useRef(false);
   const paymentRecoveryKey="nfpos:split-cash:"+ (user?.id??"")+":"+outletId;
   const [uncertainPayment,setUncertainPayment]=useState<string|null>(()=>sessionStorage.getItem(paymentRecoveryKey));
-  const [splitTaxAllowed,setSplitTaxAllowed]=useState(false);
+  const [splitTaxRate,setSplitTaxRate]=useState<number|null>(null);
   const paymentLock=useRef(false);
   const splitAttempt=useRef<{orderId:string;fingerprint:string;requestId:string;expectedVersion:number}|null>(null);
 
@@ -471,28 +471,29 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
 
   async function openSplitPanel() {
     if(!order || actionBusy)return;
-    setSplitOrderId(order.id);setSplitTaxAllowed(false);
+    setSplitOrderId(order.id);setSplitTaxRate(null);
     try {
       const {data}=await api.get<{showTax:boolean;defaultTax:number}>("/api/settings");
-      setSplitTaxAllowed(data.showTax===false || Number(data.defaultTax)===0);
+      setSplitTaxRate(data.showTax===false ? 0 : Number(data.defaultTax));
     }catch(e){setActionError(getApiError(e).message);}
   }
-  async function saveSplit(checks:SplitAllocation[][]) {
-    if(!order || order.version==null || actionBusy || splitLock.current)return;
-    const fingerprint=JSON.stringify(checks);
+  async function saveSplit(checks:SplitAllocation[][],discountRate:number) {
+    if(!order || order.version==null || actionBusy || splitLock.current || splitTaxRate===null)return;
+    const fingerprint=JSON.stringify({checks,discountRate,expectedTaxRate:splitTaxRate});
     const previous=splitAttempt.current;
     const attempt=previous?.orderId===order.id && previous.fingerprint===fingerprint ? previous:
       {orderId:order.id,fingerprint,requestId:crypto.randomUUID(),expectedVersion:order.version};
     splitAttempt.current=attempt;splitLock.current=true;setActionBusy(true);setActionError("");
     try {
-      const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${order.id}/split`,
-        {requestId:attempt.requestId,expectedVersion:attempt.expectedVersion,checks},versionConfig(order));
+      const {data}=await api.post<RestaurantOrder>(`/api/restaurant/orders/${order.id}/split${discountRate>0?"/discounted":""}`,
+        {requestId:attempt.requestId,expectedVersion:attempt.expectedVersion,checks,discountRate,expectedTaxRate:splitTaxRate},versionConfig(order));
       splitAttempt.current=null;await refreshAfterOrder(data);setSuccess("Pembagian tagihan tersimpan.");
     } catch(e) {
       const problem=getApiError(e);
-      if(problem.code==="RESTAURANT_ORDER_STALE" || problem.code==="RESTAURANT_SPLIT_ACTIVE" || problem.code==="RESTAURANT_SPLIT_REPLAY_CONFLICT") {
+      if(problem.code==="RESTAURANT_ORDER_STALE" || problem.code==="RESTAURANT_SPLIT_ACTIVE" || problem.code==="RESTAURANT_SPLIT_REPLAY_CONFLICT" || problem.code==="RESTAURANT_SPLIT_TAX_STALE") {
         splitAttempt.current=null;
         await loadOrder(order.id);
+        if(problem.code==="RESTAURANT_SPLIT_TAX_STALE") {setSplitOrderId(null);setSplitTaxRate(null);}
         setActionError(problem.message);
       } else await handleOrderError(e,order);
     }
@@ -519,7 +520,7 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
   }
   async function payCheck(check:RestaurantCheck,cash:number) {
     if(!order?.splitPlan || order.version==null || order.status!=="open" || check.transactionId ||
-      actionBusy || paymentLock.current || uncertainPayment || !outletId || (!splitTaxAllowed && !order.splitPlan.checks.some(c=>c.transactionId)))return;
+      actionBusy || paymentLock.current || uncertainPayment || !outletId || (order.splitPlan.taxRate==null && splitTaxRate!==0 && !order.splitPlan.checks.some(c=>c.transactionId)))return;
     const current=order;
     const plan=order.splitPlan;
     paymentLock.current=true;setActionBusy(true);setActionError("");setSuccess("");
@@ -527,8 +528,8 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
       outletId,restaurantOrderId:current.id,restaurantOrderVersion:current.version,
       restaurantSplitPlanId:plan.id,restaurantCheckId:check.id,
       items:check.lines.map(l=>({id:l.productId,restaurantOrderItemId:l.itemId,nama:l.name,qty:l.quantity,quantity:l.quantity,hargaJual:l.unitPrice,subtotal:l.subtotal})),
-      subtotal:check.subtotal,total:check.subtotal,disc:0,tax:0,discAmt:0,taxAmt:0,
-      metodePembayaran:"tunai",dibayar:cash,kembalian:Math.round((cash-check.subtotal)*100)/100
+      subtotal:check.subtotal,total:check.total??check.subtotal,disc:plan.discountRate??0,tax:plan.taxRate??0,discAmt:check.discountAmount??0,taxAmt:check.taxAmount??0,
+      metodePembayaran:"tunai",dibayar:cash,kembalian:Math.round((cash-(check.total??check.subtotal))*100)/100
     };
     try{
       sessionStorage.setItem(paymentRecoveryKey,current.id);
@@ -1097,8 +1098,8 @@ function RestaurantOutletView({outletId}: {outletId: string}) {
 
                   {splitOrderId===order.id && <SplitBillPanel
                     key={order.id+":"+(order.splitPlan?.id??"draft")+":"+String(order.version)} order={order} busy={actionBusy} isAdmin={isAdmin}
-                    onSave={checks=>void saveSplit(checks)} onReset={()=>void resetSplit()} onClose={()=>setSplitOrderId(null)}
-                    onPay={(check,cash)=>void payCheck(check,cash)} paymentBlocked={!!uncertainPayment} taxAllowed={splitTaxAllowed || !!order.splitPlan?.checks.some(c=>c.transactionId)} onRefresh={()=>void refreshSplitPayment()}/>}
+                    onSave={(checks,discountRate)=>void saveSplit(checks,discountRate)} onReset={()=>void resetSplit()} onClose={()=>setSplitOrderId(null)}
+                    onPay={(check,cash)=>void payCheck(check,cash)} paymentBlocked={!!uncertainPayment} taxRate={splitTaxRate} taxAllowed={order.splitPlan?.taxRate!=null || splitTaxRate===0 || !!order.splitPlan?.checks.some(c=>c.transactionId)} onRefresh={()=>void refreshSplitPayment()}/>}
                   {moveTarget?.orderId===order.id && <section className="finance-panel" style={{padding:16,marginBottom:12}}>
                     <h3>Pindah meja</h3>
                     <p>Meja asal: {order.tableName}. Semua item, harga, dan batch dapur tetap sama.</p>
