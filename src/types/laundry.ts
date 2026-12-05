@@ -36,7 +36,11 @@ export type LaundryQualityCheck={revision:number;result:"passed"|"failed";reason
 
 export type LaundryDeposit={requestId:string;actorId:string;shiftId:string;amount:number;preparedAt:string;confirmedAt?:string|null;cashMovementId?:string|null;settlement?:{requestId:string;actorId:string;shiftId:string;cash:number;preparedAt:string;transactionId?:string|null;confirmedAt?:string|null}|null};
 
+export type LaundryPickupReceipt={requestId:string;actorId:string;actorName:string;collectorName:string;relationship:"customer"|"representative";proofType:string;bagCodes:string[];transactionId:string;at:string};
+
 export type LaundryWorkOrder = {
+  pickup?:LaundryPickupReceipt|null;
+  requiresPickupVerification?:boolean;
   deposit?:LaundryDeposit|null;
   outstandingBalance?:number;
   requiresQualityCheck?:boolean;
