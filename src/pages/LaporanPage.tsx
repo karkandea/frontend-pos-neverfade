@@ -19,6 +19,8 @@ type Period =
 type Summary = {
   omzet: number;
   restaurantRefunds?: number;
+  laundryDepositsApplied?:number;
+  laundrySettlementCash?:number;
   salesAfterRestaurantRefunds?: number;
   transaksi: number;
   avg: number;
@@ -429,6 +431,11 @@ export default function LaporanPage() {
                           </strong>
                         </div>
 
+                        {!!summary.laundryDepositsApplied && <>
+                          <div className="summary-row"><span>DP laundry digunakan (tanggal pelunasan)</span><strong>{rupiah(summary.laundryDepositsApplied)}</strong></div>
+                          <div className="summary-row"><span>Kas pelunasan laundry</span><strong>{rupiah(summary.laundrySettlementCash??0)}</strong></div>
+                          <p className="section-sub">Keduanya bagian dari omzet laundry yang sama, bukan tambahan omzet. DP belum lunas tidak masuk angka ini.</p>
+                        </>}
                         {summary.restaurantRefunds !== undefined && <>
                           <div className="summary-row"><span>Refund restoran (tanggal pengembalian)</span><strong>{rupiah(summary.restaurantRefunds)}</strong></div>
                           <div className="summary-row"><span>Penjualan setelah refund restoran</span><strong>{rupiah(summary.salesAfterRestaurantRefunds ?? summary.omzet)}</strong></div>

@@ -785,7 +785,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                                 )
                               }
                             >
-                              {order.deposit?"Pelunasan DP belum tersedia":"Bayar di Kasir"}
+                              {order.deposit?"Gunakan panel DP & saldo tagihan":"Bayar di Kasir"}
                             </button>
                           ) : (
                             <button

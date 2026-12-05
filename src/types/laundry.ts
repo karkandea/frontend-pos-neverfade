@@ -34,7 +34,7 @@ export type LaundryBag = {code:string;number:number;rack?:string|null};
 
 export type LaundryQualityCheck={revision:number;result:"passed"|"failed";reason:string;checkedAt:string;checkedBy:string};
 
-export type LaundryDeposit={requestId:string;actorId:string;shiftId:string;amount:number;preparedAt:string;confirmedAt?:string|null;cashMovementId?:string|null};
+export type LaundryDeposit={requestId:string;actorId:string;shiftId:string;amount:number;preparedAt:string;confirmedAt?:string|null;cashMovementId?:string|null;settlement?:{requestId:string;actorId:string;shiftId:string;cash:number;preparedAt:string;transactionId?:string|null;confirmedAt?:string|null}|null};
 
 export type LaundryWorkOrder = {
   deposit?:LaundryDeposit|null;

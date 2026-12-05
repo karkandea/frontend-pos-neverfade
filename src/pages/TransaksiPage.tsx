@@ -40,6 +40,7 @@ type Transaction = {
   taxAmt: number;
   total: number;
   metodePembayaran: string;
+  priorDepositAmount?:number;
   dibayar: number;
   kembalian: number;
   status: "pending_payment" | "paid" | "failed";
@@ -661,14 +662,15 @@ function TransactionHistory({ search, setSearch }: {
                     </strong>
                   </div>
 
+                  {!!selected.priorDepositAmount&&<div className="form-group"><label>DP sebelumnya</label><div>{rupiah(selected.priorDepositAmount)}</div></div>}
                   <div className="form-group">
                     <label>
-                      Dibayar
+                      {selected.priorDepositAmount?"Tunai saat pelunasan":"Dibayar"}
                     </label>
 
                     <div>
                       {rupiah(
-                        selected.dibayar
+                        selected.dibayar-(selected.priorDepositAmount??0)
                       )}
                     </div>
                   </div>
