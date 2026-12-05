@@ -2,7 +2,7 @@ import {useRef,useState} from "react";
 import api from "../../lib/api";
 import {getApiError} from "../../lib/apiError";
 import type {LaundryWorkOrder,LaundryDeposit} from "../../types/laundry";
-type Status={enabled:boolean;deposit:LaundryDeposit|null;outstandingBalance:number;transactionId?:string|null;paymentStatus?:string};
+type Status={fullPayment?:LaundryWorkOrder["fullPayment"];enabled:boolean;deposit:LaundryDeposit|null;outstandingBalance:number;transactionId?:string|null;paymentStatus?:string};
 const money=(n:number)=>new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:2}).format(n);
 export default function LaundryDepositPanel({order,outletId,actorId,isAdmin,onUpdate,busy}:{
   order:LaundryWorkOrder;outletId:string;actorId:string;isAdmin:boolean;onUpdate:()=>Promise<void>;busy:boolean;
@@ -39,7 +39,7 @@ export default function LaundryDepositPanel({order,outletId,actorId,isAdmin,onUp
   const [refundVerified,setRefundVerified]=useState(false);
   const validCash=cash.trim()!==""&&/^\d+(\.\d{1,2})?$/.test(cash)&&Number.isFinite(Number(cash))&&Number(cash)>=due&&Number(cash)<=1000000000000;
   const active=["received","in_progress"].includes(order.status)&&order.paymentStatus==="unpaid"&&!!order.servicePlan;
-  if(!deposit&&!active)return null;
+  if(!deposit&&(!active||order.fullPayment||data?.fullPayment))return null;
   return <details className="form-group">
     <summary>DP & saldo tagihan</summary>
     <p>Tagihan: {money(order.total)} · DP diterima: {money(deposit?.confirmedAt&&!refund?.confirmedAt?deposit.amount:0)}</p>

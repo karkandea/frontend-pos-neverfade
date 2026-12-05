@@ -11,6 +11,7 @@ import AppShell from "../components/layout/AppShell";
 import LaundryBagPanel from "../components/laundry/LaundryBagPanel";
 import LaundryQualityPanel from "../components/laundry/LaundryQualityPanel";
 import LaundryDepositPanel from "../components/laundry/LaundryDepositPanel";
+import LaundryFullPaymentPanel from "../components/laundry/LaundryFullPaymentPanel";
 import LaundryPickupPanel from "../components/laundry/LaundryPickupPanel";
 import api from "../lib/api";
 import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
@@ -717,6 +718,7 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                       key={order.id+":"+(order.qualityCheck?.revision??0)} order={order} endpoint="/api/laundry/work-orders" outletId={outletId} onUpdate={load} busy={!!busyId}/>}
                     <LaundryBagPanel order={order} endpoint="/api/laundry/work-orders" outletId={outletId}
                       onUpdate={load} busy={!!busyId} allowPrint/>
+                    <LaundryFullPaymentPanel order={order} outletId={outletId} actorId={actorId} isAdmin={isAdmin} onUpdate={load} busy={!!busyId}/>
                     <LaundryDepositPanel order={order} outletId={outletId} actorId={actorId} isAdmin={isAdmin} onUpdate={load} busy={!!busyId}/>
                     <LaundryPickupPanel order={order} outletId={outletId} onUpdate={load} busy={!!busyId}/>
                     <div className="laundry-order-actions">
@@ -780,14 +782,14 @@ function LaundryOutletView({outletId}:{outletId:string}) {
                             <button
                               type="button"
                               className="btn-primary"
-                              disabled={!!order.deposit || !!busyId}
+                              disabled={!!order.deposit || !!order.fullPayment || !!order.fullPaymentEnabled || !!busyId}
                               onClick={() =>
                                 payOrder(
                                   order
                                 )
                               }
                             >
-                              {order.deposit?"Gunakan panel DP & saldo tagihan":"Bayar di Kasir"}
+                              {order.deposit?"Gunakan panel DP & saldo tagihan":order.fullPayment||order.fullPaymentEnabled?"Gunakan panel pembayaran penuh":"Bayar di Kasir"}
                             </button>
                           ) : null}
                         </>

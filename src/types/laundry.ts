@@ -40,7 +40,11 @@ export type LaundryDeposit={requestId:string;actorId:string;shiftId:string;amoun
 
 export type LaundryPickupReceipt={requestId:string;actorId:string;actorName:string;collectorName:string;relationship:"customer"|"representative";proofType:string;bagCodes:string[];transactionId:string;at:string};
 
+export type LaundryFullPayment={requestId:string;actorId:string;shiftId:string;cash:number;preparedAt:string;transactionId?:string|null;confirmedAt?:string|null};
+
 export type LaundryWorkOrder = {
+  fullPayment?:LaundryFullPayment|null;
+  fullPaymentEnabled?:boolean;
   pickup?:LaundryPickupReceipt|null;
   requiresPickupVerification?:boolean;
   deposit?:LaundryDeposit|null;
