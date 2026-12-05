@@ -23,6 +23,7 @@ import RestaurantTablesPage from "./pages/RestaurantTablesPage";
 import KitchenQueuePage from "./pages/KitchenQueuePage";
 import LaundryOperatorQueuePage from "./pages/LaundryOperatorQueuePage";
 import LaundryWorkOrdersPage from "./pages/LaundryWorkOrdersPage";
+import SalonConfigurationPage from "./pages/SalonConfigurationPage";
 import LoginPage from "./pages/LoginPage";
 import PelangganPage from "./pages/PelangganPage";
 import PengaturanPage from "./pages/PengaturanPage";
@@ -371,6 +372,8 @@ export default function App() {
           path="/dapur"
           element={protectedPage(<KitchenQueuePage />, false, false, "kitchen_queue")}
         />
+
+        <Route path="/salon" element={protectedPage(<SalonConfigurationPage />, false, false, "appointments")} />
 
         <Route
           path="/laundry"

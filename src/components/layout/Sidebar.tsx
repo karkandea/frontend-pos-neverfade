@@ -27,6 +27,7 @@ export default function Sidebar({ open, onClose }: Props) {
   const canTableOrders = hasCapability("table_orders");
   const canKitchenQueue = hasCapability("kitchen_queue");
   const canWorkOrders = hasCapability("work_orders");
+  const canAppointments = hasCapability("appointments");
   const canProductVariants = hasCapability("product_variants");
   const canReturnsExchanges = hasCapability("returns_exchanges");
 
@@ -151,6 +152,13 @@ export default function Sidebar({ open, onClose }: Props) {
           </NavLink>
         )}
 
+        {!isRestrictedOperator && canAppointments && (
+          <NavLink to="/salon" className={({isActive})=>isActive?"nav-item active":"nav-item"}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M7 14h3M14 14h3"/>
+            </svg><span>Salon</span>
+          </NavLink>
+        )}
         {!isRestrictedOperator && canWorkOrders && (
           <NavLink
             to="/laundry"
