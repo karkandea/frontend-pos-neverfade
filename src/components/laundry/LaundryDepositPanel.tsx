@@ -20,7 +20,7 @@ export default function LaundryDepositPanel({order,outletId,actorId,isAdmin,onUp
   const deposit=data?data.deposit:order.deposit;
   async function refresh(){
     if(!outletId)return;
-    try{setData((await api.get<Status>(path,config)).data);setVerified(false);}
+    try{setData((await api.get<Status>(path,config)).data);setVerified(false);setRefundVerified(false);}
     catch(e){setData(null);setError(getApiError(e).message);}
   }
   async function submit(action:string,payload:unknown){
@@ -34,17 +34,29 @@ export default function LaundryDepositPanel({order,outletId,actorId,isAdmin,onUp
   const valid=amount.trim()!==""&&/^\d+(\.\d{1,2})?$/.test(amount)&&Number.isFinite(amountValue)&&amountValue>0&&amountValue<order.total;
   const due=data?.outstandingBalance??order.outstandingBalance??order.total;
   const settlement=deposit?.settlement;
+  const refund=deposit?.refund;
+  const [refundReason,setRefundReason]=useState("");
+  const [refundVerified,setRefundVerified]=useState(false);
   const validCash=cash.trim()!==""&&/^\d+(\.\d{1,2})?$/.test(cash)&&Number.isFinite(Number(cash))&&Number(cash)>=due&&Number(cash)<=1000000000000;
   const active=["received","in_progress"].includes(order.status)&&order.paymentStatus==="unpaid"&&!!order.servicePlan;
   if(!deposit&&!active)return null;
   return <details className="form-group">
     <summary>DP & saldo tagihan</summary>
-    <p>Tagihan: {money(order.total)} · DP diterima: {money(deposit?.confirmedAt?deposit.amount:0)}</p>
+    <p>Tagihan: {money(order.total)} · DP diterima: {money(deposit?.confirmedAt&&!refund?.confirmedAt?deposit.amount:0)}</p>
     <p>Sisa tagihan: <strong>{money(data?.outstandingBalance??order.outstandingBalance??order.total)}</strong></p>
     {error&&<p role="alert">{error}</p>}
     {deposit?.confirmedAt?<div>
       <p role="status">DP tercatat di kas shift.</p>
-      {settlement?.confirmedAt?<p>Lunas · struk {settlement.transactionId}. Lihat riwayat transaksi.</p>:
+      {refund?.confirmedAt?<p role="status">DP dikembalikan: {money(refund.amount)}. Pesanan dibatalkan · {refund.reason}</p>:
+        refund?<fieldset disabled={saving||busy||!data}>
+          <p role="status">Refund DP disiapkan: {money(refund.amount)}. Jangan menyerahkan uang dua kali.</p>
+          {isAdmin&&refund.actorId===actorId?<><label><input type="checkbox" checked={refundVerified} onChange={e=>setRefundVerified(e.target.checked)}/> Uang sudah dikembalikan secara fisik. Pesanan akan dibatalkan.</label>
+            <button type="button" className="btn-primary" disabled={!refundVerified} onClick={()=>void submit("refund/confirm",{requestId:refund.requestId,cashReturned:true})}>Catat refund DP</button></>:<p>Refund harus dikonfirmasi petugas asal.</p>}
+          {isAdmin&&<details><summary>Batalkan persiapan refund</summary><p>Hanya jika uang belum diserahkan atau sudah diterima kembali.</p>
+            <textarea aria-label="Alasan rekonsiliasi refund" maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/>
+            <button type="button" className="btn-secondary" disabled={reason.trim().length<3} onClick={()=>void submit("refund/abandon",{requestId:refund.requestId,cashReturned:false,reason:reason.trim()})}>Batalkan persiapan</button>
+          </details>}
+        </fieldset>:settlement?.confirmedAt?<p>Lunas · struk {settlement.transactionId}. Lihat riwayat transaksi.</p>:
         !data?<p>Periksa status server sebelum menerima pelunasan.</p>:
         settlement?<fieldset disabled={saving||busy}>
           <p>Pelunasan disiapkan: {money(settlement.cash)} · Kembalian {money(settlement.cash-due)}.</p>
@@ -59,6 +71,13 @@ export default function LaundryDepositPanel({order,outletId,actorId,isAdmin,onUp
           {validCash&&<p>Kembalian: {money(Number(cash)-due)}</p>}
           <button type="button" className="btn-primary" disabled={!validCash} onClick={()=>void submit("settlement/prepare",{requestId:crypto.randomUUID(),cash:Number(cash)})}>Siapkan pelunasan sebelum menerima uang</button>
         </fieldset>:<p>Pelunasan tersedia setelah QC lolos dan laundry siap.</p>}
+      {isAdmin&&data&&!refund&&!settlement&&order.paymentStatus==="unpaid"&&["received","in_progress","ready"].includes(order.status)&&
+        <details><summary>Refund penuh DP & batalkan pesanan</summary>
+          <p>Nominal {money(deposit.amount)}. Siapkan refund sebelum mengembalikan uang fisik. Tidak ada refund sebagian.</p>
+          <label>Alasan refund<textarea maxLength={200} value={refundReason} onChange={e=>setRefundReason(e.target.value)}/></label>
+          <button type="button" className="btn-secondary" disabled={saving||busy||refundReason.trim().length<3}
+            onClick={()=>void submit("refund/prepare",{requestId:crypto.randomUUID(),amount:deposit.amount,reason:refundReason.trim()})}>Siapkan refund DP</button>
+        </details>}
     </div>:
       deposit?<fieldset disabled={saving||busy||!data}>
         <p role="status">DP disiapkan · {money(deposit.amount)}. Jangan terima uang lagi jika sudah diterima.</p>

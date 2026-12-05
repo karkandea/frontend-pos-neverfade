@@ -20,6 +20,11 @@ type Summary = {
   omzet: number;
   restaurantRefunds?: number;
   laundryDepositsApplied?:number;
+  laundryDepositsReceived?:number;
+  laundryDepositsRefunded?:number;
+  laundryDepositLiability?:number;
+  laundryDepositOutstandingCount?:number;
+  laundryDepositBalanceAsOf?:string;
   laundrySettlementCash?:number;
   salesAfterRestaurantRefunds?: number;
   transaksi: number;
@@ -431,6 +436,12 @@ export default function LaporanPage() {
                           </strong>
                         </div>
 
+                        {(!!summary.laundryDepositsReceived||!!summary.laundryDepositsRefunded||!!summary.laundryDepositLiability||!!summary.laundryDepositsApplied)&&<>
+                          <div className="summary-row"><span>DP laundry diterima (periode)</span><strong>{rupiah(summary.laundryDepositsReceived??0)}</strong></div>
+                          <div className="summary-row"><span>Refund DP laundry (periode)</span><strong>{rupiah(summary.laundryDepositsRefunded??0)}</strong></div>
+                          <div className="summary-row"><span>Saldo titipan DP ({summary.laundryDepositOutstandingCount??0} pesanan)</span><strong>{rupiah(summary.laundryDepositLiability??0)}</strong></div>
+                          <p className="section-sub">Saldo pada akhir periode atau waktu laporan, jika lebih awal. DP diterima dan refund DP bukan omzet.</p>
+                        </>}
                         {!!summary.laundryDepositsApplied && <>
                           <div className="summary-row"><span>DP laundry digunakan (tanggal pelunasan)</span><strong>{rupiah(summary.laundryDepositsApplied)}</strong></div>
                           <div className="summary-row"><span>Kas pelunasan laundry</span><strong>{rupiah(summary.laundrySettlementCash??0)}</strong></div>
