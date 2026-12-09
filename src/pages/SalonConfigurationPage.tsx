@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from "react";
 import AppShell from "../components/layout/AppShell";
+import SalonBookingPanel from "../components/salon/SalonBookingPanel";
 import api from "../lib/api";
 import {getApiError} from "../lib/apiError";
 import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
@@ -18,9 +19,9 @@ function subscribe(change:()=>void){
 export default function SalonConfigurationPage(){
   const outletId=useSyncExternalStore(subscribe,getActiveOutletId);
   const user=useAuthStore(s=>s.user);
-  return <SalonConfiguration key={(user?.id??"")+":"+outletId} outletId={outletId} isAdmin={user?.role==="owner"||user?.role==="admin"}/>;
+  return <SalonConfiguration key={(user?.id??"")+":"+outletId} outletId={outletId} isAdmin={user?.role==="owner"||user?.role==="admin"} actorId={user?.id??""}/>;
 }
-function SalonConfiguration({outletId,isAdmin}:{outletId:string;isAdmin:boolean}){
+function SalonConfiguration({outletId,isAdmin,actorId}:{outletId:string;isAdmin:boolean;actorId:string}){
   const [view,setView]=useState<View|null>(null);
   const [draft,setDraft]=useState<Configuration|null>(null);
   const [productId,setProductId]=useState("");
@@ -64,11 +65,12 @@ function SalonConfiguration({outletId,isAdmin}:{outletId:string;isAdmin:boolean}
   return <AppShell>
     <div className="page-header"><div><h1>Salon</h1><p>Atur jasa, stylist dan kursi pada outlet aktif.</p></div></div>
     {!outletId?<p>Pilih outlet terlebih dahulu.</p>:<>
-      <p className="section-sub">Fondasi booking · konfigurasi saja. Belum ada reservasi slot atau antrean pelanggan.</p>
+      <p className="section-sub">Booking satu jasa, stylist dan kursi. Walk-in, reschedule dan waitlist menyusul.</p>
       {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
       <button type="button" className="btn-secondary" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Buang perubahan yang belum disimpan?"))void reload();}}>Muat ulang</button>
       {view&&draft&&<>
         <p>Zona waktu: {view.timeZone}</p>
+        <SalonBookingPanel key={view.version} view={view} outletId={outletId} actorId={actorId}/>
         <section className="card"><h2>Jasa & stylist</h2>
           <p>Durasi layanan dan buffer setelah layanan. Pilih stylist yang memiliki skill untuk jasa ini.</p>
           <fieldset disabled={!isAdmin||busy} style={{border:0,padding:0}}>

@@ -1,0 +1,149 @@
+import {useEffect,useRef,useState} from "react";
+import api from "../../lib/api";
+import {getApiError} from "../../lib/apiError";
+type Option={id:string;name:string};
+type Profile={productId:string;durationMinutes:number;bufferMinutes:number;staffIds:string[]};
+type Chair={id:string;code:string;active:boolean};
+type Config={version:string;timeZone:string;configuration:{services:Profile[];chairs:Chair[]};availableServices:Option[];availableStaff:Option[]};
+type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
+type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
+type Appointment={id:string;requestId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string};
+type Customer={id:string;nama:string};
+type Payload={requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
+const path="/api/salon/appointments";
+const dayInWib=()=>{
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+  const value=(type:string)=>parts.find(p=>p.type===type)?.value??"";
+  return value("year")+"-"+value("month")+"-"+value("day");
+};
+const money=(n:number)=>new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR"}).format(n);
+const time=(s:string,z:string)=>new Date(s).toLocaleTimeString("id-ID",{timeZone:z,hour:"2-digit",minute:"2-digit"});
+export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;outletId:string;actorId:string}){
+  const [date,setDate]=useState(dayInWib);
+  const [productId,setProductId]=useState("");
+  const [staffId,setStaffId]=useState("");
+  const [chairId,setChairId]=useState("");
+  const [customerId,setCustomerId]=useState("");
+  const [customers,setCustomers]=useState<Customer[]>([]);
+  const [slots,setSlots]=useState<Slots|null>(null);
+  const [start,setStart]=useState("");
+  const [appointments,setAppointments]=useState<Appointment[]>([]);
+  const [listLoaded,setListLoaded]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [cancelId,setCancelId]=useState("");
+  const [reason,setReason]=useState("");
+  const recoveryKey="nfpos:salon-booking:"+actorId+":"+outletId;
+  const [pending,setPending]=useState<Payload|null>(()=>{try{const raw=sessionStorage.getItem(recoveryKey);return raw?JSON.parse(raw):null;}catch{return null;}});
+  const lock=useRef(false);
+  const listSequence=useRef(0);
+  const headers={"X-Outlet-Id":outletId};
+  const supported=["Asia/Jakarta","SE Asia Standard Time"].includes(view.timeZone);
+  const zone="Asia/Jakarta";
+  const profile=view.configuration.services.find(x=>x.productId===productId);
+  const valid=!!slots&&slots.configurationVersion===view.version&&slots.slots.some(x=>x.startUtc===start)&&!!customerId;
+  const resetSlots=()=>{setSlots(null);setStart("");};
+  async function loadList(targetDate:string){
+    const sequence=++listSequence.current;
+    const r=await api.get<{appointments:Appointment[]}>(path,{headers,params:{date:targetDate}});
+    if(sequence===listSequence.current){setAppointments(r.data.appointments);setListLoaded(true);}
+  }
+  useEffect(()=>{
+    if(!outletId||!supported)return;
+    const c=new AbortController();
+    api.get<Customer[]>("/api/customers",{headers:{"X-Outlet-Id":outletId},signal:c.signal})
+      .then(r=>{if(!c.signal.aborted)setCustomers(r.data);})
+      .catch(e=>{if(!c.signal.aborted)setError(getApiError(e).message);});
+    return ()=>c.abort();
+  },[outletId,supported]);
+  useEffect(()=>{
+    if(!outletId||!supported||!date)return;
+    const c=new AbortController();
+    const sequence=++listSequence.current;
+    setListLoaded(false);setAppointments([]);
+    api.get<{appointments:Appointment[]}>(path,{headers:{"X-Outlet-Id":outletId},params:{date},signal:c.signal})
+      .then(r=>{if(!c.signal.aborted&&sequence===listSequence.current){setAppointments(r.data.appointments);setListLoaded(true);}})
+      .catch(e=>{if(!c.signal.aborted)setError(getApiError(e).message);});
+    return ()=>c.abort();
+  },[outletId,supported,date]);
+  async function run(work:()=>Promise<void>){
+    if(lock.current||!outletId)return;
+    lock.current=true;setBusy(true);setError("");setNotice("");
+    try{await work();}
+    catch(e){setError(getApiError(e).message);}
+    finally{lock.current=false;setBusy(false);}
+  }
+  function findSlots(){
+    resetSlots();
+    void run(async()=>{
+      const r=await api.get<Slots>(path+"/slots",{headers,params:{date,productId,staffId,chairId}});
+      if(r.data.configurationVersion!==view.version){setError("Konfigurasi berubah. Muat ulang pengaturan salon.");return;}
+      setSlots(r.data);
+    });
+  }
+  function confirm(payload:Payload){
+    void run(async()=>{
+      sessionStorage.setItem(recoveryKey,JSON.stringify(payload));setPending(payload);
+      try{
+        const r=await api.post<Appointment>(path,payload,{headers});
+        sessionStorage.removeItem(recoveryKey);setPending(null);resetSlots();
+        setNotice("Booking tercatat: "+r.data.id);
+      }catch(e){
+        const response=(e as {response?:{status?:number;data?:{code?:string}}}).response;
+        // Only a definite rejection on the authoritative endpoint releases the same request.
+        // Keep unresolved requests on access errors or ambiguous responses.
+        const code=response?.data?.code;
+        if(code&&["SALON_SLOT_UNAVAILABLE","SALON_QUOTE_STALE","SALON_RESOURCE_INVALID","SALON_CUSTOMER_INVALID","SALON_DATE_INVALID","SALON_REQUEST_INVALID"].includes(code)){
+          sessionStorage.removeItem(recoveryKey);setPending(null);resetSlots();
+        }
+        throw e;
+      }
+      await loadList(date);
+    });
+  }
+  if(!supported)return <section className="card"><h2>Appointment</h2><p>Booking sementara tersedia untuk outlet WIB karena jadwal karyawan menggunakan WIB.</p></section>;
+  return <section className="card" style={{marginTop:16}}>
+    <h2>Appointment & kalender</h2>
+    <p>Slot 15 menit · durasi dan buffer dihitung server · {view.timeZone}. Slot belum dipesan sampai booking berhasil.</p>
+    {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    {pending&&<div role="alert"><p>Ada booking yang belum terkonfirmasi. Pulihkan referensi lama sebelum membuat booking baru.</p>
+      <button type="button" disabled={busy} className="btn-primary" onClick={()=>confirm(pending)}>Pulihkan booking</button>
+    </div>}
+    <fieldset disabled={busy||!!pending||!actorId} style={{border:0,padding:0}}>
+      <label>Tanggal<input type="date" value={date} onChange={e=>{setDate(e.target.value);resetSlots();setCancelId("");}}/></label>
+      <div className="form-grid-2">
+        <label>Jasa<select value={productId} onChange={e=>{setProductId(e.target.value);setStaffId("");resetSlots();}}>
+          <option value="">Pilih jasa</option>{view.availableServices.filter(x=>view.configuration.services.some(p=>p.productId===x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label>Stylist<select value={staffId} onChange={e=>{setStaffId(e.target.value);resetSlots();}}>
+          <option value="">Pilih stylist</option>{view.availableStaff.filter(x=>profile?.staffIds.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label>Kursi<select value={chairId} onChange={e=>{setChairId(e.target.value);resetSlots();}}>
+          <option value="">Pilih kursi</option>{view.configuration.chairs.filter(c=>c.active).map(c=><option key={c.id} value={c.id}>{c.code}</option>)}</select></label>
+        <label>Pelanggan<select value={customerId} onChange={e=>setCustomerId(e.target.value)}>
+          <option value="">Pilih pelanggan</option>{customers.map(c=><option key={c.id} value={c.id}>{c.nama}</option>)}</select></label>
+      </div>
+      <button type="button" className="btn-secondary" disabled={!date||!productId||!staffId||!chairId} onClick={findSlots}>Cek slot tersedia</button>
+      {slots&&<><p>Harga {money(slots.price)} · {profile?.durationMinutes} menit layanan + {profile?.bufferMinutes} menit buffer.</p>
+        {!slots.slots.length?<p>Tidak ada slot. Coba tanggal, stylist atau kursi lain.</p>:<div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+          {slots.slots.map(s=><button key={s.startUtc} type="button" className={start===s.startUtc?"btn-primary":"btn-secondary"} aria-pressed={start===s.startUtc} onClick={()=>setStart(s.startUtc)}>
+            {time(s.startUtc,zone)}–{time(s.endUtc,zone)}
+          </button>)}</div>}
+        <button type="button" className="btn-primary" disabled={!valid} onClick={()=>{if(slots&&valid)confirm({requestId:crypto.randomUUID(),productId,staffId,chairId,customerId,start,configurationVersion:slots.configurationVersion,expectedPrice:slots.price});}}>Simpan booking</button>
+      </>}
+    </fieldset>
+    <h3 style={{marginTop:20}}>Jadwal tanggal {date}</h3>
+    <button type="button" className="btn-secondary" disabled={busy||!date} onClick={()=>void run(()=>loadList(date))}>Muat ulang jadwal</button>
+    {listLoaded&&!appointments.length&&<p>Belum ada booking.</p>}
+    {appointments.map(a=><article key={a.id} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
+      <strong>{time(a.startUtc,zone)}–{time(a.endUtc,zone)} · {a.productName}</strong>
+      <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":"Booked"}</p>
+      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setCancelId(a.id);setReason("");}}>Batalkan</button>}
+      {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending}>
+        <label>Alasan pembatalan<textarea maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        <button type="button" className="btn-primary" disabled={reason.trim().length<3} onClick={()=>void run(async()=>{
+          await api.post(path+"/"+a.id+"/cancel",{reason:reason.trim()},{headers});setCancelId("");setReason("");resetSlots();await loadList(date);
+        })}>Konfirmasi pembatalan</button>
+      </fieldset>}
+    </article>)}
+  </section>;
+}
