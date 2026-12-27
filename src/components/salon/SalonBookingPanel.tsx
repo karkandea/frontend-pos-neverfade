@@ -9,7 +9,7 @@ type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
 type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
 type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string};
 type Customer={id:string;nama:string};
-type Payload={rescheduleId?:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
+type Payload={walkIn?:boolean;rescheduleId?:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
 const path="/api/salon/appointments";
 const dayInWib=()=>{
   const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
@@ -34,6 +34,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   const [notice,setNotice]=useState("");
   const [cancelId,setCancelId]=useState("");
   const [rescheduleId,setRescheduleId]=useState("");
+  const [walkIn,setWalkIn]=useState(false);
   const [reason,setReason]=useState("");
   const recoveryKey="nfpos:salon-booking:"+actorId+":"+outletId;
   const [pending,setPending]=useState<Payload|null>(()=>{try{const raw=sessionStorage.getItem(recoveryKey);return raw?JSON.parse(raw):null;}catch{return null;}});
@@ -78,7 +79,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   function findSlots(){
     resetSlots();
     void run(async()=>{
-      const r=await api.get<Slots>(rescheduleId?path+"/"+rescheduleId+"/reschedule-slots":path+"/slots",{headers,params:{date,productId,staffId,chairId}});
+      const r=await api.get<Slots>(rescheduleId?path+"/"+rescheduleId+"/reschedule-slots":walkIn?path+"/walk-in/slots":path+"/slots",{headers,params:{date,productId,staffId,chairId}});
       if(r.data.configurationVersion!==view.version){setError("Konfigurasi berubah. Muat ulang pengaturan salon.");return;}
       setSlots(r.data);
     });
@@ -87,10 +88,10 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     void run(async()=>{
       sessionStorage.setItem(recoveryKey,JSON.stringify(payload));setPending(payload);
       try{
-        const {rescheduleId:target,...body}=payload;
-        const r=await api.post<Appointment>(target?path+"/"+target+"/reschedule":path,body,{headers});
+        const {rescheduleId:target,walkIn:arrival,...body}=payload;
+        const r=await api.post<Appointment>(target?path+"/"+target+"/reschedule":arrival?path+"/walk-in":path,body,{headers});
         sessionStorage.removeItem(recoveryKey);setPending(null);resetSlots();
-        setRescheduleId("");setNotice((target?"Jadwal diperbarui: ":"Booking tercatat: ")+r.data.id);
+        setRescheduleId("");setWalkIn(false);setNotice((target?"Jadwal diperbarui: ":arrival?"Walk-in tercatat: ":"Booking tercatat: ")+r.data.id);
       }catch(e){
         const response=(e as {response?:{status?:number;data?:{code?:string}}}).response;
         // Only a definite rejection on the authoritative endpoint releases the same request.
@@ -114,7 +115,8 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     </div>}
     <fieldset disabled={busy||!!pending||!actorId} style={{border:0,padding:0}}>
       {rescheduleId&&<p role="status">Menjadwal ulang booking. Jasa dan pelanggan tetap. <button type="button" onClick={()=>{setRescheduleId("");resetSlots();}}>Batal ubah jadwal</button></p>}
-      <label>Tanggal<input type="date" value={date} onChange={e=>{setDate(e.target.value);resetSlots();setCancelId("");}}/></label>
+      {!rescheduleId&&<label><input type="checkbox" checked={walkIn} onChange={e=>{setWalkIn(e.target.checked);if(e.target.checked)setDate(dayInWib());resetSlots();setCancelId("");}}/> Walk-in hari ini (slot terdekat)</label>}
+      <label>Tanggal<input type="date" disabled={walkIn} value={date} onChange={e=>{setDate(e.target.value);resetSlots();setCancelId("");}}/></label>
       <div className="form-grid-2">
         <label>Jasa<select disabled={!!rescheduleId} value={productId} onChange={e=>{setProductId(e.target.value);setStaffId("");resetSlots();}}>
           <option value="">Pilih jasa</option>{view.availableServices.filter(x=>view.configuration.services.some(p=>p.productId===x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -127,11 +129,11 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
       </div>
       <button type="button" className="btn-secondary" disabled={!date||!productId||!staffId||!chairId} onClick={findSlots}>Cek slot tersedia</button>
       {slots&&<><p>Harga {money(slots.price)} · {profile?.durationMinutes} menit layanan + {profile?.bufferMinutes} menit buffer.</p>
-        {!slots.slots.length?<p>Tidak ada slot. Coba tanggal, stylist atau kursi lain.</p>:<div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+        {!slots.slots.length?<p>Tidak ada slot. Coba stylist atau kursi lain, atau tanggal lain untuk booking biasa.</p>:<div style={{display:"flex",flexWrap:"wrap",gap:8}}>
           {slots.slots.map(s=><button key={s.startUtc} type="button" className={start===s.startUtc?"btn-primary":"btn-secondary"} aria-pressed={start===s.startUtc} onClick={()=>setStart(s.startUtc)}>
             {time(s.startUtc,zone)}–{time(s.endUtc,zone)}
           </button>)}</div>}
-        <button type="button" className="btn-primary" disabled={!valid} onClick={()=>{if(slots&&valid)confirm({rescheduleId:rescheduleId||undefined,requestId:crypto.randomUUID(),productId,staffId,chairId,customerId,start,configurationVersion:slots.configurationVersion,expectedPrice:slots.price});}}>{rescheduleId?"Simpan jadwal baru":"Simpan booking"}</button>
+        <button type="button" className="btn-primary" disabled={!valid} onClick={()=>{if(slots&&valid)confirm({walkIn:walkIn||undefined,rescheduleId:rescheduleId||undefined,requestId:crypto.randomUUID(),productId,staffId,chairId,customerId,start,configurationVersion:slots.configurationVersion,expectedPrice:slots.price});}}>{rescheduleId?"Simpan jadwal baru":walkIn?"Daftarkan walk-in":"Simpan booking"}</button>
       </>}
     </fieldset>
     <h3 style={{marginTop:20}}>Jadwal tanggal {date}</h3>
@@ -140,7 +142,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     {appointments.map(a=><article key={a.id} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{time(a.startUtc,zone)}–{time(a.endUtc,zone)} · {a.productName}</strong>
       <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":a.status==="rescheduled"?"Dijadwal ulang":"Booked"}</p>
-      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
+      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setWalkIn(false);setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
       {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
       {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending}>
         <label>Alasan pembatalan<textarea maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
