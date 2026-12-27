@@ -7,9 +7,9 @@ type Chair={id:string;code:string;active:boolean};
 type Config={version:string;timeZone:string;configuration:{services:Profile[];chairs:Chair[]};availableServices:Option[];availableStaff:Option[]};
 type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
 type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
-type Appointment={id:string;requestId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string};
+type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string};
 type Customer={id:string;nama:string};
-type Payload={requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
+type Payload={rescheduleId?:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
 const path="/api/salon/appointments";
 const dayInWib=()=>{
   const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
@@ -33,6 +33,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [cancelId,setCancelId]=useState("");
+  const [rescheduleId,setRescheduleId]=useState("");
   const [reason,setReason]=useState("");
   const recoveryKey="nfpos:salon-booking:"+actorId+":"+outletId;
   const [pending,setPending]=useState<Payload|null>(()=>{try{const raw=sessionStorage.getItem(recoveryKey);return raw?JSON.parse(raw):null;}catch{return null;}});
@@ -77,7 +78,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   function findSlots(){
     resetSlots();
     void run(async()=>{
-      const r=await api.get<Slots>(path+"/slots",{headers,params:{date,productId,staffId,chairId}});
+      const r=await api.get<Slots>(rescheduleId?path+"/"+rescheduleId+"/reschedule-slots":path+"/slots",{headers,params:{date,productId,staffId,chairId}});
       if(r.data.configurationVersion!==view.version){setError("Konfigurasi berubah. Muat ulang pengaturan salon.");return;}
       setSlots(r.data);
     });
@@ -86,15 +87,16 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     void run(async()=>{
       sessionStorage.setItem(recoveryKey,JSON.stringify(payload));setPending(payload);
       try{
-        const r=await api.post<Appointment>(path,payload,{headers});
+        const {rescheduleId:target,...body}=payload;
+        const r=await api.post<Appointment>(target?path+"/"+target+"/reschedule":path,body,{headers});
         sessionStorage.removeItem(recoveryKey);setPending(null);resetSlots();
-        setNotice("Booking tercatat: "+r.data.id);
+        setRescheduleId("");setNotice((target?"Jadwal diperbarui: ":"Booking tercatat: ")+r.data.id);
       }catch(e){
         const response=(e as {response?:{status?:number;data?:{code?:string}}}).response;
         // Only a definite rejection on the authoritative endpoint releases the same request.
         // Keep unresolved requests on access errors or ambiguous responses.
         const code=response?.data?.code;
-        if(code&&["SALON_SLOT_UNAVAILABLE","SALON_QUOTE_STALE","SALON_RESOURCE_INVALID","SALON_CUSTOMER_INVALID","SALON_DATE_INVALID","SALON_REQUEST_INVALID"].includes(code)){
+        if(code&&["SALON_SLOT_UNAVAILABLE","SALON_QUOTE_STALE","SALON_RESOURCE_INVALID","SALON_CUSTOMER_INVALID","SALON_DATE_INVALID","SALON_REQUEST_INVALID","SALON_RESCHEDULE_UNAVAILABLE","SALON_RESCHEDULE_UNCHANGED"].includes(code)){
           sessionStorage.removeItem(recoveryKey);setPending(null);resetSlots();
         }
         throw e;
@@ -111,15 +113,16 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
       <button type="button" disabled={busy} className="btn-primary" onClick={()=>confirm(pending)}>Pulihkan booking</button>
     </div>}
     <fieldset disabled={busy||!!pending||!actorId} style={{border:0,padding:0}}>
+      {rescheduleId&&<p role="status">Menjadwal ulang booking. Jasa dan pelanggan tetap. <button type="button" onClick={()=>{setRescheduleId("");resetSlots();}}>Batal ubah jadwal</button></p>}
       <label>Tanggal<input type="date" value={date} onChange={e=>{setDate(e.target.value);resetSlots();setCancelId("");}}/></label>
       <div className="form-grid-2">
-        <label>Jasa<select value={productId} onChange={e=>{setProductId(e.target.value);setStaffId("");resetSlots();}}>
+        <label>Jasa<select disabled={!!rescheduleId} value={productId} onChange={e=>{setProductId(e.target.value);setStaffId("");resetSlots();}}>
           <option value="">Pilih jasa</option>{view.availableServices.filter(x=>view.configuration.services.some(p=>p.productId===x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <label>Stylist<select value={staffId} onChange={e=>{setStaffId(e.target.value);resetSlots();}}>
           <option value="">Pilih stylist</option>{view.availableStaff.filter(x=>profile?.staffIds.includes(x.id)).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <label>Kursi<select value={chairId} onChange={e=>{setChairId(e.target.value);resetSlots();}}>
           <option value="">Pilih kursi</option>{view.configuration.chairs.filter(c=>c.active).map(c=><option key={c.id} value={c.id}>{c.code}</option>)}</select></label>
-        <label>Pelanggan<select value={customerId} onChange={e=>setCustomerId(e.target.value)}>
+        <label>Pelanggan<select disabled={!!rescheduleId} value={customerId} onChange={e=>setCustomerId(e.target.value)}>
           <option value="">Pilih pelanggan</option>{customers.map(c=><option key={c.id} value={c.id}>{c.nama}</option>)}</select></label>
       </div>
       <button type="button" className="btn-secondary" disabled={!date||!productId||!staffId||!chairId} onClick={findSlots}>Cek slot tersedia</button>
@@ -128,7 +131,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
           {slots.slots.map(s=><button key={s.startUtc} type="button" className={start===s.startUtc?"btn-primary":"btn-secondary"} aria-pressed={start===s.startUtc} onClick={()=>setStart(s.startUtc)}>
             {time(s.startUtc,zone)}–{time(s.endUtc,zone)}
           </button>)}</div>}
-        <button type="button" className="btn-primary" disabled={!valid} onClick={()=>{if(slots&&valid)confirm({requestId:crypto.randomUUID(),productId,staffId,chairId,customerId,start,configurationVersion:slots.configurationVersion,expectedPrice:slots.price});}}>Simpan booking</button>
+        <button type="button" className="btn-primary" disabled={!valid} onClick={()=>{if(slots&&valid)confirm({rescheduleId:rescheduleId||undefined,requestId:crypto.randomUUID(),productId,staffId,chairId,customerId,start,configurationVersion:slots.configurationVersion,expectedPrice:slots.price});}}>{rescheduleId?"Simpan jadwal baru":"Simpan booking"}</button>
       </>}
     </fieldset>
     <h3 style={{marginTop:20}}>Jadwal tanggal {date}</h3>
@@ -136,8 +139,9 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     {listLoaded&&!appointments.length&&<p>Belum ada booking.</p>}
     {appointments.map(a=><article key={a.id} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{time(a.startUtc,zone)}–{time(a.endUtc,zone)} · {a.productName}</strong>
-      <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":"Booked"}</p>
-      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setCancelId(a.id);setReason("");}}>Batalkan</button>}
+      <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":a.status==="rescheduled"?"Dijadwal ulang":"Booked"}</p>
+      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
+      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending} className="btn-secondary" onClick={()=>{setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
       {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending}>
         <label>Alasan pembatalan<textarea maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
         <button type="button" className="btn-primary" disabled={reason.trim().length<3} onClick={()=>void run(async()=>{
