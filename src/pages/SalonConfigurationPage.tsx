@@ -1,13 +1,14 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from "react";
 import AppShell from "../components/layout/AppShell";
 import SalonBookingPanel from "../components/salon/SalonBookingPanel";
+import SalonCommissionPanel from "../components/salon/SalonCommissionPanel";
 import api from "../lib/api";
 import {getApiError} from "../lib/apiError";
 import {getActiveOutletId,OUTLET_CHANGED_EVENT} from "../lib/outlet";
 import {useAuthStore} from "../stores/auth";
 
 type Option={id:string;name:string};
-type Profile={productId:string;durationMinutes:number;bufferMinutes:number;staffIds:string[]};
+type Profile={productId:string;durationMinutes:number;bufferMinutes:number;staffIds:string[];commissionPercent?:number};
 type Chair={id:string;code:string;active:boolean};
 type Configuration={services:Profile[];chairs:Chair[]};
 type View={version:string;timeZone:string;configuration:Configuration;availableServices:Option[];availableStaff:Option[]};
@@ -60,17 +61,18 @@ function SalonConfiguration({outletId,isAdmin,actorId}:{outletId:string;isAdmin:
   }
   const dirty=!!draft&&!!view&&JSON.stringify(draft)!==JSON.stringify(view.configuration);
   const valid=!!draft&&draft.services.every(p=>Number.isInteger(p.durationMinutes)&&p.durationMinutes>=5&&p.durationMinutes<=480&&
-    Number.isInteger(p.bufferMinutes)&&p.bufferMinutes>=0&&p.bufferMinutes<=120)&&
+    Number.isInteger(p.bufferMinutes)&&p.bufferMinutes>=0&&p.bufferMinutes<=120&&Number.isFinite(p.commissionPercent??0)&&(p.commissionPercent??0)>=0&&(p.commissionPercent??0)<=100)&&
     draft.chairs.every(c=>/^[A-Z0-9_ -]{1,30}$/.test(c.code))&&new Set(draft.chairs.map(c=>c.code)).size===draft.chairs.length;
   return <AppShell>
     <div className="page-header"><div><h1>Salon</h1><p>Atur jasa, stylist dan kursi pada outlet aktif.</p></div></div>
     {!outletId?<p>Pilih outlet terlebih dahulu.</p>:<>
-      <p className="section-sub">Booking satu jasa, stylist dan kursi. Walk-in, reschedule dan waitlist menyusul.</p>
+      <p className="section-sub">Booking, walk-in, antrean, layanan dan checkout salon pada outlet aktif.</p>
       {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
       <button type="button" className="btn-secondary" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Buang perubahan yang belum disimpan?"))void reload();}}>Muat ulang</button>
       {view&&draft&&<>
         <p>Zona waktu: {view.timeZone}</p>
         <SalonBookingPanel key={view.version} view={view} outletId={outletId} actorId={actorId}/>
+        {isAdmin&&<SalonCommissionPanel outletId={outletId}/>}
         <section className="card"><h2>Jasa & stylist</h2>
           <p>Durasi layanan dan buffer setelah layanan. Pilih stylist yang memiliki skill untuk jasa ini.</p>
           <fieldset disabled={!isAdmin||busy} style={{border:0,padding:0}}>
@@ -80,7 +82,7 @@ function SalonConfiguration({outletId,isAdmin,actorId}:{outletId:string;isAdmin:
                 {view.availableServices.filter(x=>!draft.services.some(p=>p.productId===x.id)).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}
               </select></label>
               <button type="button" className="btn-secondary" disabled={!productId||draft.services.some(p=>p.productId===productId)} onClick={()=>{
-                setDraft(old=>old?{...old,services:[...old.services,{productId,durationMinutes:30,bufferMinutes:10,staffIds:[]}]}:null);setProductId("");
+                setDraft(old=>old?{...old,services:[...old.services,{productId,durationMinutes:30,bufferMinutes:10,staffIds:[],commissionPercent:0}]}:null);setProductId("");
               }}>Tambah jasa</button></div>}
             {!draft.services.length&&<p>Belum ada jasa yang dikonfigurasi.</p>}
             {draft.services.map(p=><div className="form-group" key={p.productId} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
@@ -89,6 +91,8 @@ function SalonConfiguration({outletId,isAdmin,actorId}:{outletId:string;isAdmin:
                 <label>Durasi (menit)<input type="number" min={5} max={480} value={p.durationMinutes} onChange={e=>changeProfile(p.productId,{durationMinutes:Number(e.target.value)})}/></label>
                 <label>Buffer (menit)<input type="number" min={0} max={120} value={p.bufferMinutes} onChange={e=>changeProfile(p.productId,{bufferMinutes:Number(e.target.value)})}/></label>
               </div>
+              <label>Komisi stylist per jasa (%)<input type="number" min={0} max={100} step="0.01" value={p.commissionPercent??0} onChange={e=>changeProfile(p.productId,{commissionPercent:Number(e.target.value)})}/></label>
+              <p>Tarif disimpan saat booking baru atau jadwal ulang; komisi dihitung setelah pembayaran lunas.</p>
               <p>Total blok waktu: {p.durationMinutes+p.bufferMinutes} menit</p>
               <p>Stylist eligible ({p.staffIds.length})</p>
               {view.availableStaff.map(x=><label key={x.id} style={{display:"block"}}><input type="checkbox" checked={p.staffIds.includes(x.id)}
