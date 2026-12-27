@@ -1,13 +1,14 @@
 import {useEffect,useRef,useState} from "react";
 import api from "../../lib/api";
 import {getApiError} from "../../lib/apiError";
+import SalonCheckoutPanel from "./SalonCheckoutPanel";
 type Option={id:string;name:string};
 type Profile={productId:string;durationMinutes:number;bufferMinutes:number;staffIds:string[]};
 type Chair={id:string;code:string;active:boolean};
 type Config={version:string;timeZone:string;configuration:{services:Profile[];chairs:Chair[]};availableServices:Option[];availableStaff:Option[]};
 type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
 type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
-type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string;actualStartUtc?:string|null;actualEndUtc?:string|null};
+type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string;transactionId?:string|null;transactionId?:string|null;actualStartUtc?:string|null;actualEndUtc?:string|null};
 type Customer={id:string;nama:string};
 type QueueEntry={id:string;productId:string;customerId:string;productName:string;customerName:string;date:string;status:string;createdAt:string};
 type JoinPayload={requestId:string;productId:string;customerId:string};
@@ -211,7 +212,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
         onClick={()=>{if(window.confirm("Konfirmasi layanan pelanggan sudah selesai?"))void run(async()=>{
           await api.post(path+"/"+a.id+"/complete",{}, {headers});resetSlots();await loadList(date);setNotice("Layanan selesai. Pembayaran belum dicatat.");
         });}}>Selesaikan layanan</button>}
-      {a.status==="completed"&&<p>Layanan selesai · belum ada checkout salon.</p>}
+      {a.status==="completed"&&<SalonCheckoutPanel key={actorId+":"+outletId+":"+a.id} id={a.id} outletId={outletId} actorId={actorId} disabled={busy||!!pending||!!pendingJoin||!actorId} onPaid={()=>loadList(date)}/>}
       {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
       {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
       {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending||!!pendingJoin}>
