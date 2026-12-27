@@ -7,7 +7,7 @@ type Chair={id:string;code:string;active:boolean};
 type Config={version:string;timeZone:string;configuration:{services:Profile[];chairs:Chair[]};availableServices:Option[];availableStaff:Option[]};
 type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
 type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
-type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string};
+type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string;actualStartUtc?:string|null;actualEndUtc?:string|null};
 type Customer={id:string;nama:string};
 type QueueEntry={id:string;productId:string;customerId:string;productName:string;customerName:string;date:string;status:string;createdAt:string};
 type JoinPayload={requestId:string;productId:string;customerId:string};
@@ -201,7 +201,17 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     {listLoaded&&!appointments.length&&<p>Belum ada booking.</p>}
     {appointments.map(a=><article key={a.id} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{time(a.startUtc,zone)}–{time(a.endUtc,zone)} · {a.productName}</strong>
-      <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":a.status==="rescheduled"?"Dijadwal ulang":"Booked"}</p>
+      <p>{a.customerName} · {a.staffName} · Kursi {a.chairCode} · {money(a.price)} · {a.status==="cancelled"?"Dibatalkan":a.status==="rescheduled"?"Dijadwal ulang":a.status==="in_service"?"Sedang dilayani":a.status==="completed"?"Selesai layanan":"Booked"}</p>
+      {a.actualStartUtc&&<p>Mulai aktual: {time(a.actualStartUtc,zone)}{a.actualEndUtc&&<> · Selesai: {time(a.actualEndUtc,zone)}</>}</p>}
+      {a.status==="booked"&&<button type="button" disabled={busy||!!pending||!!pendingJoin||!actorId} className="btn-primary"
+        onClick={()=>void run(async()=>{
+          await api.post(path+"/"+a.id+"/start",{}, {headers});resetSlots();await loadList(date);setNotice("Layanan dimulai.");
+        })}>Mulai layanan</button>}
+      {a.status==="in_service"&&<button type="button" disabled={busy||!!pending||!!pendingJoin||!actorId} className="btn-primary"
+        onClick={()=>{if(window.confirm("Konfirmasi layanan pelanggan sudah selesai?"))void run(async()=>{
+          await api.post(path+"/"+a.id+"/complete",{}, {headers});resetSlots();await loadList(date);setNotice("Layanan selesai. Pembayaran belum dicatat.");
+        });}}>Selesaikan layanan</button>}
+      {a.status==="completed"&&<p>Layanan selesai · belum ada checkout salon.</p>}
       {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
       {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
       {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending||!!pendingJoin}>
