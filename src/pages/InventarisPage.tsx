@@ -87,9 +87,7 @@ export default function InventarisPage() {
   useEffect(() => {
     if (!open || !form.produkId) return;
     const controller = new AbortController();
-    setSkuLoading(true);
-    setSkus([]);
-    setSkuKey("");
+    // Product changes clear the previous SKU synchronously in onChange.
     api.get<StockSku[]>("/api/stock-history/skus", {
       params: { produkId: form.produkId }, signal: controller.signal
     }).then(({data}) => {

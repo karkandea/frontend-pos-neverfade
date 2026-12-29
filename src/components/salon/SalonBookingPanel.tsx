@@ -8,14 +8,14 @@ type Chair={id:string;code:string;active:boolean};
 type Config={version:string;timeZone:string;configuration:{services:Profile[];chairs:Chair[]};availableServices:Option[];availableStaff:Option[]};
 type Slot={startUtc:string;endUtc:string;blockedUntilUtc:string};
 type Slots={configurationVersion:string;timeZone:string;price:number;slots:Slot[]};
-type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string;transactionId?:string|null;transactionId?:string|null;actualStartUtc?:string|null;actualEndUtc?:string|null};
+type Appointment={id:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;productName:string;staffName:string;chairCode:string;customerName:string;startUtc:string;endUtc:string;blockedUntilUtc:string;price:number;status:string;transactionId?:string|null;actualStartUtc?:string|null;actualEndUtc?:string|null};
 type Customer={id:string;nama:string};
 type QueueEntry={id:string;productId:string;customerId:string;productName:string;customerName:string;date:string;status:string;createdAt:string};
 type JoinPayload={requestId:string;productId:string;customerId:string};
 type Payload={queueId?:string;walkIn?:boolean;rescheduleId?:string;requestId:string;productId:string;staffId:string;chairId:string;customerId:string;start:string;configurationVersion:string;expectedPrice:number};
 const path="/api/salon/appointments";
-const dayInWib=()=>{
-  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+const dayInWib=(at=Date.now())=>{
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(at));
   const value=(type:string)=>parts.find(p=>p.type===type)?.value??"";
   return value("year")+"-"+value("month")+"-"+value("day");
 };
@@ -23,6 +23,11 @@ const money=(n:number)=>new Intl.NumberFormat("id-ID",{style:"currency",currency
 const time=(s:string,z:string)=>new Date(s).toLocaleTimeString("id-ID",{timeZone:z,hour:"2-digit",minute:"2-digit"});
 export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;outletId:string;actorId:string}){
   const [date,setDate]=useState(dayInWib);
+  const [clock,setClock]=useState(()=>Date.now());
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setClock(Date.now()),15000);
+    return ()=>window.clearInterval(timer);
+  },[]);
   const [productId,setProductId]=useState("");
   const [staffId,setStaffId]=useState("");
   const [chairId,setChairId]=useState("");
@@ -30,8 +35,10 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   const [customers,setCustomers]=useState<Customer[]>([]);
   const [slots,setSlots]=useState<Slots|null>(null);
   const [start,setStart]=useState("");
-  const [appointments,setAppointments]=useState<Appointment[]>([]);
-  const [listLoaded,setListLoaded]=useState(false);
+  const [appointmentList,setAppointmentList]=useState<{date:string;outletId:string;appointments:Appointment[]}|null>(null);
+  const listForDate=appointmentList?.date===date&&appointmentList.outletId===outletId?appointmentList:null;
+  const appointments=listForDate?.appointments??[];
+  const listLoaded=!!listForDate;
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -57,7 +64,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
   async function loadList(targetDate:string){
     const sequence=++listSequence.current;
     const r=await api.get<{appointments:Appointment[]}>(path,{headers,params:{date:targetDate}});
-    if(sequence===listSequence.current){setAppointments(r.data.appointments);setListLoaded(true);}
+    if(sequence===listSequence.current)setAppointmentList({date:targetDate,outletId,appointments:r.data.appointments});
   }
   useEffect(()=>{
     if(!outletId||!supported)return;
@@ -71,9 +78,8 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     if(!outletId||!supported||!date)return;
     const c=new AbortController();
     const sequence=++listSequence.current;
-    setListLoaded(false);setAppointments([]);
     api.get<{appointments:Appointment[]}>(path,{headers:{"X-Outlet-Id":outletId},params:{date},signal:c.signal})
-      .then(r=>{if(!c.signal.aborted&&sequence===listSequence.current){setAppointments(r.data.appointments);setListLoaded(true);}})
+      .then(r=>{if(!c.signal.aborted&&sequence===listSequence.current)setAppointmentList({date,outletId,appointments:r.data.appointments});})
       .catch(e=>{if(!c.signal.aborted)setError(getApiError(e).message);});
     return ()=>c.abort();
   },[outletId,supported,date]);
@@ -185,7 +191,7 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
     {queue.map(q=><article key={q.id} style={{padding:"12px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{time(q.createdAt,zone)} · {q.customerName} · {q.productName}</strong>
       <p>{q.status==="waiting"?"Menunggu":q.status==="booked"?"Sudah booking":"Dibatalkan"}</p>
-      {q.status==="waiting"&&q.date===dayInWib()&&<>
+      {q.status==="waiting"&&q.date===dayInWib(clock)&&<>
         <button type="button" className="btn-secondary" disabled={busy||!!pending||!!pendingJoin} onClick={()=>{
           setQueueId(q.id);setWalkIn(true);setRescheduleId("");setCancelId("");setDate(dayInWib());
           setProductId(q.productId);setCustomerId(q.customerId);setStaffId("");setChairId("");resetSlots();
@@ -213,8 +219,8 @@ export default function SalonBookingPanel({view,outletId,actorId}:{view:Config;o
           await api.post(path+"/"+a.id+"/complete",{}, {headers});resetSlots();await loadList(date);setNotice("Layanan selesai. Pembayaran belum dicatat.");
         });}}>Selesaikan layanan</button>}
       {a.status==="completed"&&<SalonCheckoutPanel key={actorId+":"+outletId+":"+a.id} id={a.id} outletId={outletId} actorId={actorId} disabled={busy||!!pending||!!pendingJoin||!actorId} onPaid={()=>loadList(date)}/>}
-      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
-      {a.status==="booked"&&Date.parse(a.startUtc)>Date.now()&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
+      {a.status==="booked"&&Date.parse(a.startUtc)>clock&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId(a.id);setCancelId("");setProductId(a.productId);setStaffId(a.staffId);setChairId(a.chairId);setCustomerId(a.customerId);resetSlots();}}>Ubah jadwal</button>}
+      {a.status==="booked"&&Date.parse(a.startUtc)>clock&&<button type="button" disabled={busy||!!pending||!!pendingJoin} className="btn-secondary" onClick={()=>{setQueueId("");setWalkIn(false);setRescheduleId("");resetSlots();setCancelId(a.id);setReason("");}}>Batalkan</button>}
       {a.id===cancelId&&a.status==="booked"&&<fieldset disabled={busy||!!pending||!!pendingJoin}>
         <label>Alasan pembatalan<textarea maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
         <button type="button" className="btn-primary" disabled={reason.trim().length<3} onClick={()=>void run(async()=>{
