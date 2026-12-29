@@ -1,0 +1,13 @@
+# Buildkite Hosted Agents pilot. Build/lint/Phase 3 browser regression only; no deployment.
+agents:
+  queue: "linux-small"
+env:
+  CI: "true"
+steps:
+  - label: ":react: Build, lint, and Phase 3 browser regression"
+    command: "bash scripts/buildkite-hosted-ci.sh"
+    timeout_in_minutes: 25
+    artifact_paths:
+      - "dist/**/*"
+      - "playwright-report/**/*"
+      - "test-results/**/*"
