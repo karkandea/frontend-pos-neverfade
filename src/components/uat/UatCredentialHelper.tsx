@@ -126,7 +126,7 @@ export default function UatCredentialHelper({ onFill }: { onFill: (username: str
             <div>
               <span className="uat-kicker">NEVERFADE / QA</span>
               <h2 id="uat-title">Akun testing</h2>
-              <p>Akses cepat ke tenant UAT dengan data dummy.</p>
+              <p>Akses tester ke lima tenant production.</p>
             </div>
             <button type="button" className="uat-close" aria-label="Tutup UAT Helper" onClick={close}>×</button>
           </header>
@@ -135,7 +135,7 @@ export default function UatCredentialHelper({ onFill }: { onFill: (username: str
               <label htmlFor="uat-access">Kode akses UAT</label>
               <input id="uat-access" type="password" autoComplete="off" spellCheck={false} maxLength={128}
                 value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
-              <p>Hanya tester yang memiliki kode akses dapat melihat kredensial. Akun merchant asli tidak ditampilkan.</p>
+              <p>Khusus akun UAT sementara. Akun lama tidak ditampilkan. Aktivitas testing masuk ke database production.</p>
               {error && <p className="uat-error" role="alert">{error}</p>}
               <button type="submit" className="uat-primary" disabled={loading}>{loading ? "Membuka…" : "Buka akun testing"}</button>
             </form>
@@ -162,7 +162,7 @@ export default function UatCredentialHelper({ onFill }: { onFill: (username: str
                 })}
               </div>
               <footer className="uat-footer">
-                <p role="status" aria-live="polite">{status || "Gunakan akun ini hanya untuk UAT."}</p>
+                <p role="status" aria-live="polite">{status || "Hasil testing tersimpan di production. Gunakan akun hanya untuk UAT."}</p>
                 <button type="button" className="uat-quiet" onClick={clear}>Kunci lagi</button>
               </footer>
             </>
