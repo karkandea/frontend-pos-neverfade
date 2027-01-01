@@ -12,6 +12,7 @@ import {
   reportLoginFailure,
 } from "../lib/loginTelemetry";
 import { useAuthStore } from "../stores/auth";
+import UatCredentialHelper from "../components/uat/UatCredentialHelper";
 import { useTenantContextStore } from "../stores/tenantContext";
 
 type LoginLocationState = {
@@ -327,6 +328,19 @@ export default function LoginPage() {
             </div>
           </form>
         </div>
+
+        {import.meta.env.VITE_UAT_HELPER_ENABLED === "true" && (
+          <UatCredentialHelper onFill={(uatUsername, uatPassword) => {
+            setUsername(uatUsername);
+            setPassword(uatPassword);
+            setMfaRequired(false);
+            setMfaCode("");
+            setUseRecovery(false);
+            setRememberMe(false);
+            setShowPassword(false);
+            setError("");
+          }} />
+        )}
 
         {!import.meta.env.PROD && (
           <div className="login-footer">

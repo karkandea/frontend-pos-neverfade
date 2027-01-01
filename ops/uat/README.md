@@ -1,0 +1,11 @@
+# Neverfade UAT credential helper
+Status: implementation candidate; not enabled by default.
+
+- `VITE_UAT_HELPER_ENABLED=true` exposes the UAT Helper on the login page. Keep it false on public/other deployments unless a protected gateway is installed and verified.
+- `POST /__neverfade-uat/credentials` accepts a JSON access code on the exact configured HTTPS origin. The loopback-only gateway verifies a salted scrypt hash, expiry, rate limit and the five strictly UAT-marked usernames; response is no-store. No real merchant credential may be used.
+- The five business modes should be provisioned with the official platform tenant API as explicitly authorized demo tenants, never by resetting or reusing existing live owner accounts. Generate independent random passwords. A username formatted as `uat-...@example.invalid` is a test alias, not a delivery address. No real customer information or external payment/notification integration in UAT.
+- Store access hash/salt/expiry and synthetic tenant credentials in an owner-readable 0600 runtime JSON outside Git and the document root. Configure `UAT_GATEWAY_PORT` (unused loopback port), `UAT_GATEWAY_ORIGIN` (exact HTTPS origin), and run `python3 gateway.py /private/config.json` as a dedicated restricted account. Only the exact location on the intended Nginx vhost may proxy this path; overwrite X-Real-IP with the actual remote address, use no-store, cap request body size, disable request body logging and apply bounded timeouts. Never configure this route on unrelated products.
+- Provision/validate accounts and feature flags only after owner approval; test tenant isolation, disabled provider and legitimate login before exposing the helper. Access code must be random, short-lived and transferred privately. Suspend UAT tenants and remove gateway/credentials when UAT ends; access-code expiration alone does not revoke a tenant's password.
+- Use approved hosted release process, not VPS or personal Mac build. No new Buildkite jobs. Review Neverfade-only trigger scopes and rollback before promotion. Preserve existing S10 cash checkout flag and same-origin API.
+- Gateway tests: `cd ops/uat && python3 -m unittest -v`.
+- Browser test: build exact candidate with UAT flag enabled and run `VITE_UAT_HELPER_ENABLED=true npx playwright test tests/e2e/uat-credential-helper.spec.ts` against the built dist.
