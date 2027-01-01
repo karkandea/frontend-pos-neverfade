@@ -19,7 +19,7 @@ npx playwright install --with-deps chromium
 
 echo "=== START LOCAL FRONTEND FIXTURE ==="
 export PLAYWRIGHT_BASE_URL=http://127.0.0.1:5273
-VITE_API_URL=http://127.0.0.1:9999 npm run dev -- --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite.log 2>&1 &
+VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=disabled ./node_modules/.bin/vite --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite.log 2>&1 &
 VITE_PID=$!
 cleanup() {
   kill "$VITE_PID" >/dev/null 2>&1 || true
@@ -65,7 +65,7 @@ if [ -d test-results ]; then mv test-results ci-baseline/tablet/; fi
 cleanup
 wait "$VITE_PID" || true
 echo "=== ISOLATED S2 CASH / PRICE-APPROVAL OPT-IN REGRESSION ==="
-VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=enabled npm run dev -- --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite-optin.log 2>&1 &
+VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=enabled ./node_modules/.bin/vite --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite-optin.log 2>&1 &
 VITE_PID=$!
 ready=0
 for attempt in $(seq 1 60); do
