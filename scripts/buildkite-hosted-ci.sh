@@ -19,7 +19,7 @@ npx playwright install --with-deps chromium
 
 echo "=== START LOCAL FRONTEND FIXTURE ==="
 export PLAYWRIGHT_BASE_URL=http://127.0.0.1:5273
-VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=disabled ./node_modules/.bin/vite --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite.log 2>&1 &
+VITE_UAT_HELPER_ENABLED=false VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=disabled ./node_modules/.bin/vite --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite.log 2>&1 &
 VITE_PID=$!
 cleanup() {
   kill "$VITE_PID" >/dev/null 2>&1 || true
@@ -90,4 +90,12 @@ NF_S2_CASH_OPTIN_SMOKE=1 npx playwright test \
   tests/e2e/sprint2-cash-optin.spec.ts \
   tests/e2e/s2-price-approval.spec.ts \
   --project="Desktop Chromium"
+if [ "${VITE_UAT_HELPER_ENABLED:-false}" = "true" ]; then
+  mkdir -p ci-baseline/optin
+  mv playwright-report ci-baseline/optin/
+  if [ -d test-results ]; then mv test-results ci-baseline/optin/; fi
+  echo "=== UAT HELPER / EXACT RELEASE ARTIFACT ==="
+  npx playwright test tests/e2e/uat-credential-helper.spec.ts \
+    --project="Desktop Chromium" --project="Tablet Chromium" --project="Mobile Chromium"
+fi
 echo "=== FRONTEND HOSTED CI PASSED ==="
