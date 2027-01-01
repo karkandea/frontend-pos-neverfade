@@ -9,7 +9,7 @@ echo "=== INSTALL ==="
 npm ci --no-audit --no-fund
 
 echo "=== BUILD ==="
-npm run build
+VITE_S2_CASH_CHECKOUT=enabled VITE_API_URL="" npm run build
 
 echo "=== LINT ==="
 npm run lint
@@ -64,8 +64,8 @@ mv playwright-report ci-baseline/tablet/
 if [ -d test-results ]; then mv test-results ci-baseline/tablet/; fi
 cleanup
 wait "$VITE_PID" || true
-echo "=== ISOLATED S2 CASH / PRICE-APPROVAL OPT-IN REGRESSION ==="
-VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=enabled ./node_modules/.bin/vite --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite-optin.log 2>&1 &
+echo "=== RELEASE ARTIFACT S2 CASH / PRICE-APPROVAL REGRESSION ==="
+./node_modules/.bin/vite preview --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite-optin.log 2>&1 &
 VITE_PID=$!
 ready=0
 for attempt in $(seq 1 60); do
