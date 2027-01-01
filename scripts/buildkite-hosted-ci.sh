@@ -18,6 +18,7 @@ echo "=== PLAYWRIGHT CHROMIUM ==="
 npx playwright install --with-deps chromium
 
 echo "=== START LOCAL FRONTEND FIXTURE ==="
+export PLAYWRIGHT_BASE_URL=http://127.0.0.1:5273
 VITE_API_URL=http://127.0.0.1:9999 npm run dev -- --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite.log 2>&1 &
 VITE_PID=$!
 cleanup() {
@@ -44,12 +45,42 @@ npx playwright test \
   tests/e2e/platform-control-plane.spec.ts \
   tests/e2e/fashion-retail.spec.ts \
   tests/e2e/retail-returns.spec.ts \
+  tests/e2e/salon-booking-contract.spec.ts \
   --project="Desktop Chromium"
 
-echo "=== TABLET RETAIL CONTRACT E2E ==="
+mkdir -p ci-baseline/desktop
+mv playwright-report ci-baseline/desktop/
+if [ -d test-results ]; then mv test-results ci-baseline/desktop/; fi
+echo "=== TABLET RETAIL AND SALON CONTRACT E2E ==="
 npx playwright test \
   tests/e2e/fashion-retail.spec.ts \
   tests/e2e/retail-returns.spec.ts \
+  tests/e2e/salon-booking-contract.spec.ts \
   --project="Tablet Chromium"
 
+echo "=== PRESERVE BASELINE BROWSER REPORT ==="
+mkdir -p ci-baseline/tablet
+mv playwright-report ci-baseline/tablet/
+if [ -d test-results ]; then mv test-results ci-baseline/tablet/; fi
+cleanup
+wait "$VITE_PID" || true
+echo "=== ISOLATED S2 CASH / PRICE-APPROVAL OPT-IN REGRESSION ==="
+VITE_API_URL=http://127.0.0.1:9999 VITE_S2_CASH_CHECKOUT=enabled npm run dev -- --host 127.0.0.1 --port 5273 --strictPort > /tmp/neverfade-buildkite-vite-optin.log 2>&1 &
+VITE_PID=$!
+ready=0
+for attempt in $(seq 1 60); do
+  if curl --fail --silent http://127.0.0.1:5273/login >/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+  cat /tmp/neverfade-buildkite-vite-optin.log
+  exit 1
+fi
+NF_S2_CASH_OPTIN_SMOKE=1 npx playwright test \
+  tests/e2e/sprint2-cash-optin.spec.ts \
+  tests/e2e/s2-price-approval.spec.ts \
+  --project="Desktop Chromium"
 echo "=== FRONTEND HOSTED CI PASSED ==="

@@ -11,3 +11,4 @@ steps:
       - "dist/**/*"
       - "playwright-report/**/*"
       - "test-results/**/*"
+      - "ci-baseline/**/*"
