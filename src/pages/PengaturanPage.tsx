@@ -4,6 +4,7 @@ import {
   useState,
 } from "react";
 
+import { Link } from "react-router-dom";
 import AppShell from "../components/layout/AppShell";
 import OutletSettingsCard from "../components/settings/OutletSettingsCard";
 import WhatsAppSettingsCard from "../components/settings/WhatsAppSettingsCard";
@@ -78,6 +79,8 @@ export default function PengaturanPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [priceFeedback, setPriceFeedback] = useState<typeof feedback>(null);
 
   useEffect(() => {
     void load();
@@ -110,6 +113,7 @@ export default function PengaturanPage() {
     event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
   ) {
     const target = event.target;
+    setFeedback(null);
 
     setSettings((current) => ({
       ...current,
@@ -125,15 +129,16 @@ export default function PengaturanPage() {
   async function savePriceOverridePolicy() {
     if (!priceOverridePolicy || !isOwner) return;
     setPriceOverrideSaving(true);
+    setPriceFeedback(null);
     try {
       const response = await api.put<PriceOverridePolicy>("/api/retail/price-override-policy", {
         enabled: priceOverridePolicy.enabled,
         allowedRoles: ["owner", ...(priceOverridePolicy.allowedRoles.includes("admin") ? ["admin"] : [])],
       });
       setPriceOverridePolicy(response.data);
-      window.alert("Hak perubahan harga berhasil diperbarui.");
+      setPriceFeedback({ tone: "success", text: "Hak perubahan harga berhasil diperbarui." });
     } catch (error) {
-      window.alert(getErrorMessage(error));
+      setPriceFeedback({ tone: "error", text: getErrorMessage(error) });
     } finally {
       setPriceOverrideSaving(false);
     }
@@ -141,33 +146,39 @@ export default function PengaturanPage() {
 
   async function save() {
     if (!settings.namaToko.trim()) {
-      window.alert("Nama toko wajib diisi.");
+      setFeedback({ tone: "error", text: "Nama toko wajib diisi." });
       return;
     }
 
     if (settings.defaultTax < 0 || settings.defaultTax > 100) {
-      window.alert("Pajak default harus antara 0 sampai 100.");
+      setFeedback({ tone: "error", text: "Pajak default harus antara 0 sampai 100." });
       return;
     }
 
     if (settings.minStok < 0) {
-      window.alert("Minimum stok tidak boleh negatif.");
+      setFeedback({ tone: "error", text: "Minimum stok tidak boleh negatif." });
       return;
     }
 
     if (settings.poinRate < 0) {
-      window.alert("Rasio poin tidak boleh negatif.");
+      setFeedback({ tone: "error", text: "Rasio poin tidak boleh negatif." });
       return;
     }
 
     setSaving(true);
+    setFeedback(null);
 
     try {
       await api.put("/api/settings", settings);
-      window.alert("Pengaturan berhasil disimpan.");
-      await load();
+      setFeedback({ tone: "success", text: "Pengaturan berhasil disimpan." });
+      try {
+        const response = await api.get<Settings>("/api/settings");
+        setSettings(response.data);
+      } catch {
+        setFeedback({ tone: "success", text: "Pengaturan tersimpan. Data terbaru belum dapat dimuat ulang." });
+      }
     } catch (error) {
-      window.alert(getErrorMessage(error));
+      setFeedback({ tone: "error", text: getErrorMessage(error) });
     } finally {
       setSaving(false);
     }
@@ -175,45 +186,25 @@ export default function PengaturanPage() {
 
   return (
     <AppShell>
-      <section className="content-section active">
-        <div className="section-header">
+      <section className="content-section active setup-settings-page">
+        <div className="section-header setup-header">
           <div>
-            <h2 className="section-title">Pengaturan</h2>
-            <p className="section-sub">Konfigurasi toko dan sistem</p>
+            <h1 className="section-title">Pengaturan</h1>
+            <p className="section-sub">Kelola profil, outlet, struk, dan operasional toko.</p>
           </div>
-
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={saving || loading || Boolean(loadError)}
-            onClick={() => void save()}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-              <polyline points="17 21 17 13 7 13 7 21" />
-              <polyline points="7 3 7 8 15 8" />
-            </svg>
-            {saving ? "Menyimpan..." : "Simpan"}
-          </button>
+          <Link className="btn-secondary" to="/mulai">Checklist setup usaha</Link>
         </div>
 
         {loading ? (
           <div className="card-panel">
             <div className="settings-form">
-              <p>Memuat pengaturan...</p>
+              <p role="status">Memuat pengaturan...</p>
             </div>
           </div>
         ) : loadError ? (
           <div className="card-panel">
             <div className="settings-form">
-              <p>{loadError}</p>
+              <div role="alert" className="setup-alert is-error">{loadError}</div>
               <button
                 type="button"
                 className="btn-secondary"
@@ -224,7 +215,11 @@ export default function PengaturanPage() {
             </div>
           </div>
         ) : (
-          <div className="settings-grid">
+          <div className="setup-settings-groups">
+            <section className="settings-group" aria-labelledby="business-settings-title">
+              <div className="settings-group-head"><h2 id="business-settings-title">Profil & operasional</h2></div>
+              <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
+                <fieldset disabled={saving} className="settings-grid settings-fields">
             <div className="card-panel">
               <div className="card-header">
                 <h3>Informasi Toko</h3>
@@ -232,9 +227,10 @@ export default function PengaturanPage() {
 
               <div className="settings-form">
                 <div className="form-group">
-                  <label>Nama Toko</label>
+                  <label htmlFor="settings-namaToko">Nama Toko</label>
                   <input
                     type="text"
+                    id="settings-namaToko"
                     name="namaToko"
                     placeholder="Nama toko"
                     value={settings.namaToko}
@@ -243,8 +239,9 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Alamat</label>
+                  <label htmlFor="settings-alamat">Alamat</label>
                   <textarea
+                    id="settings-alamat"
                     name="alamat"
                     rows={3}
                     placeholder="Alamat lengkap toko"
@@ -254,9 +251,10 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>No. Telepon</label>
+                  <label htmlFor="settings-telepon">No. Telepon</label>
                   <input
                     type="text"
+                    id="settings-telepon"
                     name="telepon"
                     placeholder="08xxxxxxxxxx"
                     value={settings.telepon}
@@ -277,9 +275,10 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Website</label>
+                  <label htmlFor="settings-website">Website</label>
                   <input
                     type="text"
+                    id="settings-website"
                     name="website"
                     placeholder="www.tokoanda.com"
                     value={settings.website}
@@ -296,8 +295,9 @@ export default function PengaturanPage() {
 
               <div className="settings-form">
                 <div className="form-group">
-                  <label>Header Struk</label>
+                  <label htmlFor="settings-headerStruk">Header Struk</label>
                   <textarea
+                    id="settings-headerStruk"
                     name="headerStruk"
                     rows={4}
                     placeholder="Teks pembuka struk"
@@ -307,8 +307,9 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Footer Struk</label>
+                  <label htmlFor="settings-footerStruk">Footer Struk</label>
                   <textarea
+                    id="settings-footerStruk"
                     name="footerStruk"
                     rows={4}
                     placeholder="Teks penutup struk"
@@ -318,36 +319,6 @@ export default function PengaturanPage() {
                 </div>
               </div>
             </div>
-
-            <OutletSettingsCard />
-            <> <WhatsAppSettingsCard /> <WhatsAppOutboxCard /> </>
-            <MfaSettingsCard />
-
-            {hasMultiPricing && priceOverridePolicy ? (
-              <div className="card-panel">
-                <div className="card-header"><h3>Hak perubahan harga khusus</h3></div>
-                <div className="settings-form">
-                  <p>Harga khusus mengubah harga satuan pada satu baris keranjang. Setiap perubahan wajib memiliki alasan dan tersimpan di audit transaksi.</p>
-                  <label className="settings-tax-toggle">
-                    <input type="checkbox" checked={priceOverridePolicy.enabled} disabled={!isOwner || priceOverrideSaving}
-                      onChange={(event) => setPriceOverridePolicy((current) => current ? { ...current, enabled: event.target.checked } : current)} />
-                    Aktifkan fitur harga khusus
-                  </label>
-                  <label className="settings-tax-toggle">
-                    <input type="checkbox" checked={priceOverridePolicy.allowedRoles.includes("admin")} disabled={!isOwner || !priceOverridePolicy.enabled || priceOverrideSaving}
-                      onChange={(event) => setPriceOverridePolicy((current) => current ? {
-                        ...current, allowedRoles: event.target.checked ? [...new Set([...current.allowedRoles, "owner", "admin"])] : current.allowedRoles.filter((role) => role !== "admin"),
-                      } : current)} />
-                    Izinkan Admin melakukan override harga
-                  </label>
-                  <small>Owner selalu memiliki akses. Kasir tidak pernah mendapat izin override. Perubahan harga hanya berlaku untuk pembayaran tunai.</small>
-                  {isOwner ? <button type="button" className="btn-secondary" disabled={priceOverrideSaving}
-                    onClick={() => void savePriceOverridePolicy()}>
-                    {priceOverrideSaving ? "Menyimpan..." : "Simpan hak akses harga"}
-                  </button> : <small>Hanya owner yang dapat mengubah delegasi ini.</small>}
-                </div>
-              </div>
-            ) : null}
 
             <div className="card-panel">
               <div className="card-header">
@@ -380,9 +351,10 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Stok Minimum Alert</label>
+                  <label htmlFor="settings-minStok">Stok Minimum Alert</label>
                   <input
                     type="number"
+                    id="settings-minStok"
                     name="minStok"
                     min={0}
                     value={settings.minStok}
@@ -391,9 +363,10 @@ export default function PengaturanPage() {
                 </div>
 
                 <div className="form-group">
-                  <label>Poin per Rp 1.000</label>
+                  <label htmlFor="settings-poinRate">Poin per Rp 1.000</label>
                   <input
                     type="number"
+                    id="settings-poinRate"
                     name="poinRate"
                     min={0}
                     value={settings.poinRate}
@@ -401,18 +374,73 @@ export default function PengaturanPage() {
                   />
                 </div>
 
-                <label className="checkbox-label">
+                <label className="settings-tax-toggle">
                   <input
                     type="checkbox"
                     name="showPoint"
                     checked={settings.showPoint}
                     onChange={onChange}
                   />
-                  <span className="checkbox-custom" />
                   <span>Aktifkan perhitungan poin</span>
                 </label>
               </div>
             </div>
+                </fieldset>
+                <div className="settings-save-row">
+                  {feedback && (
+                    <div role={feedback.tone === "error" ? "alert" : "status"} className={`setup-alert is-${feedback.tone}`}>
+                      {feedback.text}
+                    </div>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={saving || loading || Boolean(loadError)}>
+                    {saving ? "Menyimpan..." : "Simpan"}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <section className="settings-group" aria-labelledby="outlet-settings-title">
+              <div className="settings-group-head"><h2 id="outlet-settings-title">Lokasi usaha</h2></div>
+              <OutletSettingsCard />
+            </section>
+            <section className="settings-group" aria-labelledby="message-settings-title">
+              <div className="settings-group-head"><h2 id="message-settings-title">Notifikasi WhatsApp</h2></div>
+              <WhatsAppSettingsCard />
+              <WhatsAppOutboxCard />
+            </section>
+            <section className="settings-group" aria-labelledby="security-settings-title">
+              <div className="settings-group-head"><h2 id="security-settings-title">Keamanan & akses</h2></div>
+              <div className="settings-grid">
+                <MfaSettingsCard />
+            {hasMultiPricing && priceOverridePolicy ? (
+              <div className="card-panel">
+                <div className="card-header"><h3>Hak perubahan harga khusus</h3></div>
+                <div className="settings-form">
+                  <p>Harga khusus mengubah harga satuan pada satu baris keranjang. Setiap perubahan wajib memiliki alasan dan tersimpan di audit transaksi.</p>
+                  <label className="settings-tax-toggle">
+                    <input type="checkbox" checked={priceOverridePolicy.enabled} disabled={!isOwner || priceOverrideSaving}
+                      onChange={(event) => setPriceOverridePolicy((current) => current ? { ...current, enabled: event.target.checked } : current)} />
+                    Aktifkan fitur harga khusus
+                  </label>
+                  <label className="settings-tax-toggle">
+                    <input type="checkbox" checked={priceOverridePolicy.allowedRoles.includes("admin")} disabled={!isOwner || !priceOverridePolicy.enabled || priceOverrideSaving}
+                      onChange={(event) => setPriceOverridePolicy((current) => current ? {
+                        ...current, allowedRoles: event.target.checked ? [...new Set([...current.allowedRoles, "owner", "admin"])] : current.allowedRoles.filter((role) => role !== "admin"),
+                      } : current)} />
+                    Izinkan Admin melakukan override harga
+                  </label>
+                  <small>Owner selalu memiliki akses. Kasir tidak pernah mendapat izin override. Perubahan harga hanya berlaku untuk pembayaran tunai.</small>
+                  {priceFeedback && <div role={priceFeedback.tone === "error" ? "alert" : "status"} className={`setup-alert is-${priceFeedback.tone}`}>{priceFeedback.text}</div>}
+                  {isOwner ? <button type="button" className="btn-secondary" disabled={priceOverrideSaving}
+                    onClick={() => void savePriceOverridePolicy()}>
+                    {priceOverrideSaving ? "Menyimpan..." : "Simpan hak akses harga"}
+                  </button> : <small>Hanya owner yang dapat mengubah delegasi ini.</small>}
+                </div>
+              </div>
+            ) : null}
+
+              </div>
+            </section>
           </div>
         )}
       </section>

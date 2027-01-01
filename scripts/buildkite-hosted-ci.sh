@@ -46,6 +46,7 @@ npx playwright test \
   tests/e2e/fashion-retail.spec.ts \
   tests/e2e/retail-returns.spec.ts \
   tests/e2e/salon-booking-contract.spec.ts \
+  tests/e2e/setup-settings-ux.spec.ts \
   --project="Desktop Chromium"
 
 mkdir -p ci-baseline/desktop
@@ -56,12 +57,18 @@ npx playwright test \
   tests/e2e/fashion-retail.spec.ts \
   tests/e2e/retail-returns.spec.ts \
   tests/e2e/salon-booking-contract.spec.ts \
+  tests/e2e/setup-settings-ux.spec.ts \
   --project="Tablet Chromium"
 
 echo "=== PRESERVE BASELINE BROWSER REPORT ==="
 mkdir -p ci-baseline/tablet
 mv playwright-report ci-baseline/tablet/
 if [ -d test-results ]; then mv test-results ci-baseline/tablet/; fi
+echo "=== MOBILE SETUP AND SETTINGS UX ==="
+npx playwright test tests/e2e/setup-settings-ux.spec.ts --project="Mobile Chromium"
+mkdir -p ci-baseline/mobile-setup
+mv playwright-report ci-baseline/mobile-setup/
+if [ -d test-results ]; then mv test-results ci-baseline/mobile-setup/; fi
 cleanup
 wait "$VITE_PID" || true
 echo "=== RELEASE ARTIFACT S2 CASH / PRICE-APPROVAL REGRESSION ==="

@@ -33,9 +33,12 @@ export default function OutletSettingsCard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const response = await api.get<Outlet[]>("/api/outlets");
       setOutlets(response.data);
@@ -43,9 +46,8 @@ export default function OutletSettingsCard() {
       if (selected) {
         setActiveOutletId(selected.id);
       }
-      setError("");
     } catch (requestError) {
-      setError(getErrorMessage(requestError));
+      setLoadError(getErrorMessage(requestError));
     } finally {
       setLoading(false);
     }
@@ -59,6 +61,7 @@ export default function OutletSettingsCard() {
   }, [load]);
 
   async function createOutlet() {
+    setSuccess("");
     if (!name.trim() || !code.trim()) {
       setError("Nama dan kode outlet wajib diisi.");
       return;
@@ -78,6 +81,7 @@ export default function OutletSettingsCard() {
       setCode("");
       setAddress("");
       setPhone("");
+      setSuccess("Outlet berhasil ditambahkan.");
       await load();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -87,6 +91,7 @@ export default function OutletSettingsCard() {
   }
 
   async function makeDefault(outlet: Outlet) {
+    setSuccess("");
     setBusy(true);
     setError("");
     try {
@@ -99,6 +104,7 @@ export default function OutletSettingsCard() {
         active: true,
       });
       setActiveOutletId(outlet.id);
+      setSuccess(`${outlet.name} menjadi outlet default.`);
       await load();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -108,114 +114,68 @@ export default function OutletSettingsCard() {
   }
 
   return (
-    <div className="card-panel">
-      <div className="card-header">
-        <h3>Outlet</h3>
-      </div>
-
+    <div className="card-panel setup-panel">
+      <div className="card-header"><h3>Outlet</h3></div>
       <div className="settings-form">
-        <p style={{ marginTop: 0 }}>
-          Setiap outlet punya transaksi dan nomor WhatsApp struk sendiri.
-        </p>
-
+        <p className="setup-panel-note">Setiap outlet punya transaksi dan nomor WhatsApp struk sendiri.</p>
+        {success && <div className="setup-alert is-success" role="status">{success}</div>}
         {loading ? (
-          <p>Memuat outlet...</p>
+          <p role="status">Memuat outlet...</p>
+        ) : loadError ? (
+          <div className="setup-alert is-error" role="alert">
+            <span>{loadError}</span>
+            <button type="button" className="btn-secondary" onClick={() => void load()}>Coba lagi</button>
+          </div>
         ) : (
           <>
-            <div style={{ display: "grid", gap: 8 }}>
+            <div className="outlet-list">
+              {outlets.length === 0 && <p className="outlet-empty">Belum ada outlet. Tambahkan outlet pertama untuk usaha ini.</p>}
               {outlets.map((outlet) => (
-                <div
-                  key={outlet.id}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 12,
-                    padding: "10px 12px",
-                    border: "1px solid #e5e7eb",
-                    borderRadius: 8,
-                  }}
-                >
-                  <div>
-                    <strong>{outlet.name}</strong>
-                    <div style={{ fontSize: 12 }}>
-                      {outlet.code}
-                      {outlet.isDefault ? " · Default" : ""}
+                <div key={outlet.id} className={`outlet-item ${outlet.isDefault ? "is-default" : ""}`}>
+                  <div className="outlet-item-body">
+                    <div className="outlet-item-title">
+                      <strong>{outlet.name}</strong>
+                      {outlet.isDefault && <span className="outlet-default-pill">Default</span>}
                     </div>
-                    {outlet.address ? (
-                      <div style={{ fontSize: 12 }}>{outlet.address}</div>
-                    ) : null}
+                    <div className="outlet-item-meta">{outlet.code}</div>
+                    {outlet.address && <div className="outlet-item-meta">{outlet.address}</div>}
                   </div>
-
-                  {!outlet.isDefault ? (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={busy}
-                      onClick={() => void makeDefault(outlet)}
-                    >
+                  {!outlet.isDefault && (
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => void makeDefault(outlet)}>
                       Jadikan Default
                     </button>
-                  ) : null}
+                  )}
                 </div>
               ))}
             </div>
 
-            <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: 12 }}>
-              <strong>Tambah Outlet</strong>
-            </div>
-
-            <div className="form-group">
-              <label>Nama Outlet</label>
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Contoh: Ubud"
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Kode Outlet</label>
-              <input
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                placeholder="UBUD"
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Alamat</label>
-              <textarea
-                rows={2}
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                placeholder="Alamat outlet"
-              />
-            </div>
-
-            <div className="form-group">
-              <label>No. Telepon Outlet</label>
-              <input
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                placeholder="08xxxxxxxxxx"
-              />
-            </div>
-
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy}
-              onClick={() => void createOutlet()}
-            >
-              {busy ? "Memproses..." : "Tambah Outlet"}
-            </button>
+            <form className="outlet-create-form" onSubmit={(event) => { event.preventDefault(); void createOutlet(); }} noValidate>
+              <h4>Tambah outlet</h4>
+              <fieldset disabled={busy} className="outlet-fields">
+                <div className="form-group">
+                  <label htmlFor="outlet-name">Nama Outlet</label>
+                  <input id="outlet-name" type="text" value={name} onChange={(event) => setName(event.target.value)} placeholder="Contoh: Ubud" required />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="outlet-code">Kode Outlet</label>
+                  <input id="outlet-code" type="text" value={code} onChange={(event) => setCode(event.target.value)} placeholder="UBUD" required />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="outlet-address">Alamat outlet</label>
+                  <textarea id="outlet-address" rows={2} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Alamat outlet" />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="outlet-phone">No. Telepon Outlet</label>
+                  <input id="outlet-phone" type="text" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="08xxxxxxxxxx" />
+                </div>
+              </fieldset>
+              {error && <div className="setup-alert is-error" role="alert">{error}</div>}
+              <button type="submit" className="btn-primary" disabled={busy}>
+                {busy ? "Memproses..." : "Tambah Outlet"}
+              </button>
+            </form>
           </>
         )}
-
-        {error ? (
-          <p style={{ color: "#b91c1c", marginBottom: 0 }}>{error}</p>
-        ) : null}
       </div>
     </div>
   );
