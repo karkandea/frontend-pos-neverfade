@@ -70,10 +70,10 @@ test("salon booking transmits exact slot/version and permits reasoned cancellati
   const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Appointment & kalender" }) });
   await expect(panel.getByRole("heading", { name: "Appointment & kalender" })).toBeVisible();
   await panel.getByLabel("Tanggal", { exact: true }).fill(day);
-  await panel.getByLabel("Jasa", { exact: true }).selectOption(productId);
-  await panel.getByLabel("Stylist", { exact: true }).selectOption(staffId);
-  await panel.getByLabel("Kursi", { exact: true }).selectOption(chairId);
-  await panel.getByLabel("Pelanggan", { exact: true }).selectOption(customerId);
+  await panel.getByRole("combobox", { name: "Jasa", exact: true }).selectOption(productId);
+  await panel.getByRole("combobox", { name: "Stylist", exact: true }).selectOption(staffId);
+  await panel.getByRole("combobox", { name: "Kursi", exact: true }).selectOption(chairId);
+  await panel.getByRole("combobox", { name: "Pelanggan", exact: true }).selectOption(customerId);
   await panel.getByRole("button", { name: "Cek slot tersedia" }).click();
   await expect(panel.getByRole("button", { name: "Simpan booking" })).toBeDisabled();
   await panel.locator('button[aria-pressed="false"]').click();
