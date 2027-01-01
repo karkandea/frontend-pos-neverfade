@@ -2,11 +2,11 @@ import { useRef, useState, type FormEvent } from "react";
 import "./uatCredentialHelper.css";
 
 const modes = {
-  general_retail: { label: "General Retail", icon: "GR", description: "Kasir, produk & stok" },
-  fashion_retail: { label: "Fashion Retail", icon: "FR", description: "Varian & harga" },
-  food_beverage: { label: "Food & Beverage", icon: "FB", description: "Meja, pesanan & dapur" },
-  laundry: { label: "Laundry", icon: "LA", description: "Intake, QC & pengambilan" },
-  salon_barbershop: { label: "Salon & Barbershop", icon: "SB", description: "Booking, layanan & komisi" },
+  general_retail: { label: "General Retail", description: "Kasir, produk & stok" },
+  fashion_retail: { label: "Fashion Retail", description: "Varian & harga" },
+  food_beverage: { label: "Food & Beverage", description: "Meja, pesanan & dapur" },
+  laundry: { label: "Laundry", description: "Intake, QC & pengambilan" },
+  salon_barbershop: { label: "Salon & Barbershop", description: "Booking, layanan & komisi" },
 } as const;
 
 type Mode = keyof typeof modes;
@@ -114,27 +114,29 @@ export default function UatCredentialHelper({ onFill }: { onFill: (username: str
 
   return (
     <>
-      <button type="button" className="uat-trigger" onClick={() => { clear(); dialog.current?.showModal(); }}>
-        <span className="uat-trigger-icon" aria-hidden="true">✦</span>
-        UAT Helper
-        <span aria-hidden="true">↗</span>
+      <button type="button" className="uat-trigger" aria-label="UAT Helper" aria-haspopup="dialog" aria-controls="uat-dialog" title="UAT Helper" onClick={() => { clear(); dialog.current?.showModal(); }}>
+        <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-3.8-.9L4 21l1.7-4.5A8.5 8.5 0 1 1 21 11.5Z" />
+          <path d="M8 10h9M8 14h6" />
+        </svg>
       </button>
-      <dialog ref={dialog} className="uat-dialog" aria-labelledby="uat-title" onClose={clear}
+      <dialog ref={dialog} id="uat-dialog" className="uat-dialog" aria-labelledby="uat-title" onClose={clear}
         onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
         <div className="uat-panel">
           <header className="uat-header">
             <div>
-              <span className="uat-kicker">NEVERFADE / QA</span>
-              <h2 id="uat-title">Akun testing</h2>
-              <p>Akses tester ke lima tenant production.</p>
+              <h2 id="uat-title">UAT Helper</h2>
+              <p>Akun testing Neverfade</p>
             </div>
-            <button type="button" className="uat-close" aria-label="Tutup UAT Helper" onClick={close}>×</button>
+            <button type="button" className="uat-close" aria-label="Tutup UAT Helper" onClick={close} autoFocus>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
           </header>
           {credentials.length === 0 ? (
             <form className="uat-unlock" onSubmit={unlock}>
               <label htmlFor="uat-access">Kode akses UAT</label>
               <input id="uat-access" type="password" autoComplete="off" spellCheck={false} maxLength={128}
-                value={code} onChange={(event) => setCode(event.target.value)} required autoFocus />
+                value={code} onChange={(event) => setCode(event.target.value)} required placeholder="Masukkan kode akses" />
               <p>Khusus akun UAT sementara. Akun lama tidak ditampilkan. Aktivitas testing masuk ke database production.</p>
               {error && <p className="uat-error" role="alert">{error}</p>}
               <button type="submit" className="uat-primary" disabled={loading}>{loading ? "Membuka…" : "Buka akun testing"}</button>
@@ -149,9 +151,7 @@ export default function UatCredentialHelper({ onFill }: { onFill: (username: str
                   return (
                     <section className="uat-account" key={mode} aria-label={meta.label}>
                       <div className="uat-account-heading">
-                        <div className="uat-mode-icon" aria-hidden="true">{meta.icon}</div>
                         <div><h3>{meta.label}</h3><p>{meta.description}</p></div>
-                        <span className="uat-tag">UAT</span>
                       </div>
                       {row.email && <CopyField label="Email" value={row.email} onCopy={copy} />}
                       <CopyField label="Username" value={row.username} onCopy={copy} />

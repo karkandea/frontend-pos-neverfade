@@ -329,25 +329,24 @@ export default function LoginPage() {
           </form>
         </div>
 
-        {import.meta.env.VITE_UAT_HELPER_ENABLED === "true" && (
-          <UatCredentialHelper onFill={(uatUsername, uatPassword) => {
-            setUsername(uatUsername);
-            setPassword(uatPassword);
-            setMfaRequired(false);
-            setMfaCode("");
-            setUseRecovery(false);
-            setRememberMe(false);
-            setShowPassword(false);
-            setError("");
-          }} />
-        )}
-
         {!import.meta.env.PROD && (
           <div className="login-footer">
             Demo: owner/owner123 · admin/admin123 · kasir/kasir123
           </div>
         )}
       </div>
+      {import.meta.env.VITE_UAT_HELPER_ENABLED === "true" && (
+        <UatCredentialHelper onFill={(uatUsername, uatPassword) => {
+          setUsername(uatUsername);
+          setPassword(uatPassword);
+          setMfaRequired(false);
+          setMfaCode("");
+          setUseRecovery(false);
+          setRememberMe(false);
+          setShowPassword(false);
+          setError("");
+        }} />
+      )}
     </div>
   );
 }

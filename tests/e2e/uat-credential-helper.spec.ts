@@ -20,11 +20,26 @@ test("UAT credentials require access and can copy or fill without storing creden
     return route.fulfill({ status: 200, json: { tenants } });
   });
   await page.goto("/login");
-  await expect(page.getByRole("button", { name: "UAT Helper" })).toBeVisible();
+  const launcher = page.getByRole("button", { name: "UAT Helper" });
+  await expect(launcher).toBeVisible();
+  await expect(launcher).toHaveCSS("position", "fixed");
+  await expect(launcher).toHaveText("");
+  const viewport = page.viewportSize()!;
+  const launcherBox = (await launcher.boundingBox())!;
+  expect(launcherBox.width).toBeGreaterThanOrEqual(44);
+  expect(viewport.width - launcherBox.x - launcherBox.width).toBeLessThanOrEqual(32);
+  expect(viewport.height - launcherBox.y - launcherBox.height).toBeLessThanOrEqual(32);
   expect(requests).toBe(0);
   await page.getByRole("button", { name: "UAT Helper" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  const panelBox = (await dialog.boundingBox())!;
+  expect(panelBox.width).toBeLessThanOrEqual(380);
+  expect(panelBox.x).toBeGreaterThanOrEqual(0);
+  expect(panelBox.y).toBeGreaterThanOrEqual(0);
+  expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(viewport.width);
+  expect(panelBox.y + panelBox.height).toBeLessThan(launcherBox.y);
+  await expect(dialog).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(dialog.getByText("General Retail")).toHaveCount(0);
   await dialog.getByLabel("Kode akses UAT").fill("wrong-test-access");
   await dialog.getByRole("button", { name: "Buka akun testing" }).click();
@@ -34,7 +49,10 @@ test("UAT credentials require access and can copy or fill without storing creden
   await dialog.getByRole("button", { name: "Buka akun testing" }).click();
 
   for (const name of ["General Retail", "Fashion Retail", "Food & Beverage", "Laundry", "Salon & Barbershop"]) {
-    await expect(dialog.getByRole("region", { name, exact: true })).toBeVisible();
+    const account = dialog.getByRole("region", { name, exact: true });
+    await expect(account).toBeVisible();
+    await account.scrollIntoViewIfNeeded();
+    await expect(account).toBeInViewport();
   }
   const retail = dialog.getByRole("region", { name: "General Retail", exact: true });
   await expect(retail.getByText("synthetic-test-retail")).toHaveCount(0);
