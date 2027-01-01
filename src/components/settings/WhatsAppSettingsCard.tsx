@@ -6,6 +6,7 @@ import {
 import api from "../../lib/api";
 import {
   resolveActiveOutlet,
+  OUTLETS_UPDATED_EVENT,
   type Outlet,
 } from "../../lib/outlet";
 
@@ -62,18 +63,32 @@ export default function WhatsAppSettingsCard() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    void (async () => {
+    let mounted = true;
+    let requestSequence = 0;
+    const refreshOutlets = async () => {
+      const request = ++requestSequence;
       try {
         const response = await api.get<Outlet[]>("/api/outlets");
+        if (!mounted || request !== requestSequence) return;
         const active = response.data.filter((outlet) => outlet.active);
         setOutlets(active);
-        const selected = resolveActiveOutlet(active);
-        setSelectedOutletId(selected?.id ?? "");
+        setSelectedOutletId((current) => active.some((outlet) => outlet.id === current)
+          ? current
+          : resolveActiveOutlet(active)?.id ?? "");
+        if (active.length === 0) setLoading(false);
       } catch (requestError) {
+        if (!mounted || request !== requestSequence) return;
         setError(getErrorMessage(requestError));
         setLoading(false);
       }
-    })();
+    };
+    const onUpdate = () => { void refreshOutlets(); };
+    void refreshOutlets();
+    window.addEventListener(OUTLETS_UPDATED_EVENT, onUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener(OUTLETS_UPDATED_EVENT, onUpdate);
+    };
   }, []);
 
   const loadStatus = useCallback(async () => {
@@ -208,8 +223,8 @@ export default function WhatsAppSettingsCard() {
         </p>
 
         <div className="form-group">
-          <label>Outlet</label>
-          <select
+          <label htmlFor="whatsapp-outlet">Outlet</label>
+          <select id="whatsapp-outlet"
             value={selectedOutletId}
             onChange={(event) => setSelectedOutletId(event.target.value)}
             disabled={busy || outlets.length === 0}

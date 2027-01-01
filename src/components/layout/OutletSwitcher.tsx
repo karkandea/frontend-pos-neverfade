@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import api from "../../lib/api";
 import {
   OUTLET_CHANGED_EVENT,
+  OUTLETS_UPDATED_EVENT,
   resolveActiveOutlet,
   setActiveOutletId,
   type Outlet,
@@ -34,7 +35,12 @@ export default function OutletSwitcher() {
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
-    return () => window.clearTimeout(timer);
+    const refresh = () => { void load(); };
+    window.addEventListener(OUTLETS_UPDATED_EVENT, refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener(OUTLETS_UPDATED_EVENT, refresh);
+    };
   }, [load]);
 
   useEffect(() => {

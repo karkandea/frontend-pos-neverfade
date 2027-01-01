@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import api from "../../lib/api";
 import {
   resolveActiveOutlet,
+  notifyOutletsUpdated,
   setActiveOutletId,
   type Outlet,
 } from "../../lib/outlet";
@@ -83,6 +84,7 @@ export default function OutletSettingsCard() {
       setPhone("");
       setSuccess("Outlet berhasil ditambahkan.");
       await load();
+      notifyOutletsUpdated();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -106,6 +108,7 @@ export default function OutletSettingsCard() {
       setActiveOutletId(outlet.id);
       setSuccess(`${outlet.name} menjadi outlet default.`);
       await load();
+      notifyOutletsUpdated();
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {

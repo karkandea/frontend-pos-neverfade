@@ -134,6 +134,8 @@ test("settings validates and saves inline; outlet creation stays separate", asyn
   expect(outletPayload).toMatchObject({ name: "Outlet Ubud", code: "UBUD", isDefault: false });
   await outlet.locator(".outlet-item").filter({ hasText: "Outlet Ubud" }).getByRole("button", { name: "Jadikan Default" }).click();
   await expect(outlet.locator(".outlet-item.is-default")).toContainText("Outlet Ubud");
+  await expect(page.getByLabel("Outlet aktif")).toHaveValue(second.id);
+  await expect(main.getByRole("region", { name: "Notifikasi WhatsApp" }).getByRole("option", { name: "Outlet Ubud · Default" })).toHaveCount(1);
   expect(writes).toBe(2);
   await noOverflow(page, ".setup-settings-page");
   await page.screenshot({ path: testInfo.outputPath("settings-outlets.png") });

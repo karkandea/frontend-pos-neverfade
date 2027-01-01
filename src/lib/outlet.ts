@@ -1,5 +1,10 @@
 export const ACTIVE_OUTLET_KEY = "nfpos_active_outlet";
 export const OUTLET_CHANGED_EVENT = "nfpos-outlet-changed";
+export const OUTLETS_UPDATED_EVENT = "nfpos-outlets-updated";
+
+export function notifyOutletsUpdated() {
+  window.dispatchEvent(new Event(OUTLETS_UPDATED_EVENT));
+}
 
 export type Outlet = {
   id: string;
